@@ -287,11 +287,13 @@ function safeHtml(html){
   });
   return d.innerHTML;
 }
-function jaryoHTML(jaryo){
+function jaryoHTML(jaryo, only){
+  const allow=only&&only.length?new Set(only.map(Number)):null;
   return (jaryo||[]).map((j,i)=>{
+    if(allow&&!allow.has(i+1))return '';
     const title=Array.isArray(j)?j[0]:('자료 '+(i+1));
     const body=Array.isArray(j)?j[1]:j;
-    return `<figure class="s2jaryo"><figcaption>&lt;자료 ${i+1}&gt; ${esc(title)}</figcaption><div class="s2jbody">${safeHtml(body)}</div></figure>`;
+    return `<figure class="s2jaryo" data-j="${i+1}"><figcaption>&lt;자료 ${i+1}&gt; ${esc(title)}</figcaption><div class="s2jbody">${safeHtml(body)}</div></figure>`;
   }).join('');
 }
 function condsHTML(conds){
@@ -337,7 +339,7 @@ function renderHome(){
     <div class="plgrid s2grid">
       <button type="button" class="sbtn" data-m="iv"><b>심층면접 실전 연습</b><br><span class="small">20회 · 구상 15분 / 답변 15분</span></button>
       <button type="button" class="sbtn" data-m="demo"><b>수업실연 실전 연습</b><br><span class="small">40회 · 구상 20분 / 실연 20분</span></button>
-      <button type="button" class="sbtn" data-m="lp"><b>지도안 작성 실전 연습</b><br><span class="small">40회 · 60분</span></button>
+      <button type="button" class="sbtn" data-m="lp"><b>지도안 작성 실전 연습</b><br><span class="small">40회 · 단계별 작성</span></button>
       <button type="button" class="sbtn" data-m="guide"><b>2차 핵심 가이드</b><br><span class="small">시책 · 모형 · 판서 · 약도 · 성취기준</span></button>
       <button type="button" class="sbtn" data-m="notes"><b>나만의 만능 노트</b><br><span class="small">${N.length}개 저장</span></button>
     </div>
@@ -539,7 +541,7 @@ function lpMenu(){
   const d=done();
   const o=open(`<button type="button" class="sbtn s2back">← 2차 메뉴</button>
     <h2>지도안 작성 실전 연습</h2>
-    <p class="small mut">60분 동안 도입·전개1·전개2·정리 칸을 작성합니다. 초안은 이 기기에 자동 저장됩니다.</p>
+    <p class="small mut">작성 부분 1부터 차례로 이어 씁니다. 20분 빠른 분할 또는 60분 실전으로 연습할 수 있고, 초안은 이 기기에 자동 저장됩니다.</p>
     <div class="s2list">${DATA.lesson_demo_mocks.map(s=>`<button type="button" class="sbtn s2row" data-n="${s.no}">
       <b>${s.no}회</b> <span class="small">${esc(s.grade)} · ${esc(s.topic)}</span>
       ${d.lp.includes(s.no)?'<span class="s2done">완료</span>':''}
@@ -556,55 +558,324 @@ function stageOrder(s){
   ['도입','전개','전개1','전개2','정리'].forEach(st=>{if(groups[st]&&!seen.includes(st))seen.push(st)});
   return {seen:seen.filter(st=>groups[st]), groups};
 }
+function lpMats(text){
+  const out=[], re=/자료\s*(\d+)/g; let m;
+  while((m=re.exec(String(text||'')))){const n=+m[1];if(n&&!out.includes(n))out.push(n)}
+  return out;
+}
+function lpCondMap(s){
+  const byK={}, general=[];
+  (s.conds||[]).forEach(c=>{
+    if(Array.isArray(c)&&Array.isArray(c[1])){
+      const head=String(c[0]||'').trim();
+      if(head && !/^\d+\.?$/.test(head) && !/작성란별 조건$/.test(head) && !/작성란\s*\d+\s*에서는/.test(head)) general.push(head);
+      c[1].forEach(item=>{
+        const t=String(item||'');
+        const m=t.match(/작성란\s*(\d+)/);
+        if(m) byK[+m[1]]=t; else general.push(t);
+      });
+      return;
+    }
+    const t=Array.isArray(c)?c.map(x=>Array.isArray(x)?x.join(' '):x).join(' '):String(c||'');
+    const m=t.match(/작성란\s*(\d+)(?!\s*[~～-])/);
+    if(m && /작성란\s*\d+\s*에서는/.test(t)) byK[+m[1]]=t;
+    else if(t) general.push(t);
+  });
+  return {byK, general};
+}
+function lpSteps(s){
+  const {byK}=lpCondMap(s);
+  const raw=(s.rows||[]).filter(r=>typeof r[2]==='number').map(r=>{
+    const k=+r[2], cond=byK[k]||'';
+    const mats=[...new Set([...lpMats(cond), ...lpMats(r[3])])].sort((a,b)=>a-b);
+    return {k, stage:r[0]||'전개', elem:r[1]||'', mats, matsText:r[3]||'', cond, lines:(s.wlines&&s.wlines[String(k)])||6};
+  });
+  const total=+s.time||45, intro=5, close=5;
+  const nDev=raw.filter(x=>/전개/.test(x.stage)).length||1;
+  const each=Math.max(5, Math.round((total-intro-close)/nDev));
+  return raw.map(st=>{
+    let min=each;
+    if(st.stage==='도입') min=5;
+    else if(st.stage==='정리') min=5;
+    return {...st, min};
+  });
+}
+function lpStepLabel(st){
+  if(st.stage==='도입') return /동기/.test(st.elem)?`${st.k}. 도입(동기유발)`:`${st.k}. 도입`;
+  if(st.stage==='정리') return `${st.k}. 정리/활동`;
+  return `${st.k}. ${st.stage}`;
+}
+function lpStdText(s){
+  const st=((DATA.guide&&DATA.guide.standards)||[]).find(x=>x.code===s.code);
+  if(st) return String(st.std||st.title||st.code||'').trim();
+  return s.code||'';
+}
+function lpBlank(){return {act:'', note:''}}
+function lpLoad(s){
+  const raw=lsGet(KEY.lp(s.no), {});
+  const steps=lpSteps(s);
+  const state={steps:{}, cur:1, view:'step', tmode:'fast', showAllJ:false, ctxOpen:null};
+  const src=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+  if(src.view==='all'||src.view==='step') state.view=src.view;
+  if(src.tmode==='fast'||src.tmode==='exam'||src.tmode==='free') state.tmode=src.tmode;
+  if(src.cur==='review') state.cur='review';
+  else if(+src.cur>=1) state.cur=+src.cur;
+  const bag=src.steps&&typeof src.steps==='object'?src.steps:null;
+  const used={};
+  steps.forEach(st=>{
+    const hit=bag?(bag[st.k]||bag[String(st.k)]):null;
+    if(hit&&typeof hit==='object'){
+      state.steps[st.k]={act:String(hit.act||''), note:String(hit.note||'')};
+    }else if(typeof hit==='string'){
+      state.steps[st.k]={act:hit, note:''};
+    }else{
+      const old=typeof src[st.stage]==='string'?src[st.stage]:'';
+      if(old && !used[st.stage]){state.steps[st.k]={act:old, note:''}; used[st.stage]=1}
+      else state.steps[st.k]=lpBlank();
+    }
+  });
+  if(state.cur!=='review'){
+    const n=steps.length||1;
+    if(!(state.cur>=1 && state.cur<=n)) state.cur=1;
+  }
+  return state;
+}
+function lpSave(s, state){
+  const steps=lpSteps(s);
+  const out={steps:{}, cur:state.cur, view:state.view, tmode:state.tmode};
+  const byStage={};
+  steps.forEach(st=>{
+    const v=state.steps[st.k]||lpBlank();
+    out.steps[st.k]={act:v.act||'', note:v.note||''};
+    const chunk=[v.act, v.note?('자료 및 유의점: '+v.note):''].filter(Boolean).join('\n');
+    if(chunk) byStage[st.stage]=(byStage[st.stage]?byStage[st.stage]+'\n\n':'')+chunk;
+  });
+  Object.assign(out, byStage);
+  lsSet(KEY.lp(s.no), out);
+}
+function lpHasDraft(state, k){
+  const v=state.steps[k]||{};
+  return !!(String(v.act||'').trim()||String(v.note||'').trim());
+}
+function lpCtxHTML(s, openNow){
+  const std=lpStdText(s);
+  const sum=`${s.grade} · ${s.n}명 · ${s.time}분 · ${s.topic}`;
+  return `<details class="s2lpctx" ${openNow?'open':''}>
+    <summary><span class="s2lpctxk">교수·학습 환경 · 단원</span><span class="s2lpsum">${esc(sum)}</span></summary>
+    <div class="s2lpctxb">
+      <dl class="s2meta">
+        <div><dt>학년</dt><dd>${esc(s.grade)}</dd></div>
+        <div><dt>학생 수</dt><dd>${esc(s.n)}명</dd></div>
+        <div><dt>모둠</dt><dd>${esc(s.groups)}</dd></div>
+        <div><dt>수업 시간</dt><dd>${esc(s.time)}분</dd></div>
+        <div><dt>수업 모형</dt><dd>${esc(s.model)}</dd></div>
+        <div><dt>평가 방법</dt><dd>${esc(s.eval)}</dd></div>
+        <div><dt>기자재</dt><dd>${esc(s.tools)}</dd></div>
+      </dl>
+      <p><b>학생 실태</b></p><ul>${(s.state||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ul>
+      <p><b>단원명 / 주제</b> ${esc(s.topic)}</p>
+      ${std?`<p><b>성취기준</b> ${esc(std)}</p>`:''}
+      <p><b>학습 목표</b></p><ol>${(s.goals||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ol>
+    </div>
+  </details>`;
+}
+function lpWriteHTML(st, val){
+  const v=val||lpBlank();
+  return `<div class="s2lpwrite" data-k="${st.k}">
+    <div class="s2lpbadge">${esc(st.stage)} · ${esc(st.elem)} · ${st.min}분</div>
+    <div class="s2lpcols">
+      <div>
+        <label class="s2lab">교수·학습 활동</label>
+        <textarea class="s2ta s2lpact" data-k="${st.k}" style="min-height:${Math.max(160, st.lines*28)}px" placeholder="교사와 학생의 활동을 내용+행동으로 씁니다.">${esc(v.act||'')}</textarea>
+      </div>
+      <div>
+        <label class="s2lab">자료 및 유의점</label>
+        <textarea class="s2ta s2lpnote" data-k="${st.k}" placeholder="자료, 발문 유의점, 순회 지도">${esc(v.note||'')}</textarea>
+      </div>
+    </div>
+  </div>`;
+}
+function lpStepBody(s, state, st, steps){
+  const {general}=lpCondMap(s);
+  const nJ=(s.jaryo||[]).length;
+  const showAll=!!state.showAllJ;
+  const mats=showAll?null:st.mats;
+  const jhtml=showAll?jaryoHTML(s.jaryo): (st.mats.length?jaryoHTML(s.jaryo, st.mats):'<p class="small mut">이 작성 부분에 지정된 자료가 없습니다.</p>');
+  return `${lpCtxHTML(s, state.ctxOpen==null? (typeof window!=='undefined' && window.innerWidth>=760) : !!state.ctxOpen)}
+    <div class="s2lpcond">
+      <div class="s2lpbadge">작성 부분 ${st.k}</div>
+      <p>${md(st.cond||'이 작성 부분의 조건을 확인하고 교수·학습 활동을 씁니다.')}</p>
+      ${general.length?`<details class="s2lpgen"><summary>공통 조건</summary><ul>${general.map(x=>`<li>${md(x)}</li>`).join('')}</ul></details>`:''}
+    </div>
+    <div class="s2lpjhead">
+      <b>자료</b>
+      ${nJ?`<button type="button" class="sbtn" id="s2lpjall">${showAll?'이 부분 자료만 보기':`전체 자료 보기 (${nJ}개)`}</button>`:''}
+    </div>
+    <div class="s2lpjbox" data-mats="${esc((mats||[]).join(','))}">${jhtml}</div>
+    ${lpWriteHTML(st, state.steps[st.k])}
+    <div class="s2lpnav">
+      <button type="button" class="sbtn" id="s2lpprev" ${st.k<=1?'disabled':''}>← 이전 부분</button>
+      ${st.k<steps.length
+        ?`<button type="button" class="sbtn pri" id="s2lpnext">다음 부분 (${st.k+1}/${steps.length}) →</button>`
+        :`<button type="button" class="sbtn pri" id="s2lpnext">작성 완료 · 전체 검토 및 예시답안 →</button>`}
+    </div>`;
+}
+function lpAllBody(s, state, steps){
+  return `${lpCtxHTML(s, true)}
+    <div class="s2lpcond"><b>작성 조건</b>${condsHTML(s.conds)}</div>
+    <div class="s2lpjhead"><b>자료지</b></div>
+    <div class="s2lpjbox">${jaryoHTML(s.jaryo)}</div>
+    ${steps.map(st=>lpWriteHTML(st, state.steps[st.k])).join('')}
+    <div class="s2lpnav"><button type="button" class="sbtn pri" id="s2lprevall">작성 완료 · 전체 검토 및 예시답안 →</button></div>`;
+}
+function lpPhases(steps, tmode){
+  if(tmode==='fast') return steps.map(st=>({name:lpStepLabel(st), sec:300}));
+  return [{name:'지도안 작성', sec:3600}];
+}
+function lpMountTimer(box, s, state, steps){
+  timerMount(box, lpPhases(steps, state.tmode));
+  if(state.tmode==='free'){TM.free=true;TM.run=false;timerDraw()}
+  else if(state.tmode==='fast' && state.cur!=='review'){
+    const i=Math.max(0, Math.min(steps.length-1, (+state.cur||1)-1));
+    timerJump(i);
+  }
+}
 function lpRun(no){
   const s=DATA.lesson_demo_mocks.find(x=>x.no===no);if(!s)return lpMenu();
-  const saved=lsGet(KEY.lp(s.no),{});
-  const {seen,groups}=stageOrder(s);
-  const field=(st)=>{
-    const rows=groups[st]||[];
-    const hint=rows.map(r=>`${r[1]}${r[3]?' · '+r[3]:''}`).join(' / ');
-    const slot=rows.map(r=>r[2]).find(x=>typeof x==='number');
-    const lines=slot&&s.wlines?s.wlines[String(slot)]:6;
-    return `<label class="s2lab">${st}${hint?` <span class="small mut">${esc(hint)}</span>`:''}</label>
-      <textarea class="s2ta" data-st="${st}" style="min-height:${Math.max(120,lines*28)}px" placeholder="${st} 교수·학습 활동을 내용+행동으로 씁니다.">${esc(saved[st]||'')}</textarea>`;
-  };
+  const steps=lpSteps(s);
+  const state=lpLoad(s);
+  if(state.cur==='review') return lpReview(s);
   const o=open(`<button type="button" class="sbtn s2back">← 지도안 목록</button>
-    <div class="s2stage">지도안 작성</div>
-    <div class="s2tm"></div>
-    ${lessonHead(s,'lp')}
-    <div class="s2write">
-      ${seen.map(field).join('')}
+    <div class="s2stage">${s.no}회 · 지도안 작성</div>
+    <div class="s2lptools">
+      <div class="seg s2lpview">
+        <button type="button" data-view="step" class="${state.view==='step'?'on':''}">단계별 풀기</button>
+        <button type="button" data-view="all" class="${state.view==='all'?'on':''}">전체 한 화면</button>
+      </div>
+      <div class="s2lppreset">
+        <button type="button" class="sbtn ${state.tmode==='fast'?'pri':''}" data-tm="fast">20분 빠른 분할</button>
+        <button type="button" class="sbtn ${state.tmode==='exam'?'pri':''}" data-tm="exam">60분 실전</button>
+        <button type="button" class="sbtn ${state.tmode==='free'?'pri':''}" data-tm="free">시간 제한 끄기</button>
+      </div>
     </div>
-    <div class="s2tmbtns"><button type="button" class="sbtn pri" id="s2rev">작성 마치고 검토</button></div>`, lpMenu);
-  const persist=()=>{
-    const obj={};o.querySelectorAll('textarea[data-st]').forEach(t=>obj[t.dataset.st]=t.value);lsSet(KEY.lp(s.no),obj);
+    <div class="s2tm"></div>
+    <div class="s2lpsteps" id="s2lpsteps"></div>
+    <div id="s2lpbody"></div>`, lpMenu);
+  const persistFields=()=>{
+    o.querySelectorAll('textarea.s2lpact').forEach(t=>{
+      const k=+t.dataset.k; state.steps[k]=state.steps[k]||lpBlank(); state.steps[k].act=t.value;
+    });
+    o.querySelectorAll('textarea.s2lpnote').forEach(t=>{
+      const k=+t.dataset.k; state.steps[k]=state.steps[k]||lpBlank(); state.steps[k].note=t.value;
+    });
+    const ctx=o.querySelector('.s2lpctx'); if(ctx) state.ctxOpen=ctx.open;
+    lpSave(s, state);
   };
-  o.querySelectorAll('textarea[data-st]').forEach(t=>t.oninput=persist);
-  timerMount(o.querySelector('.s2tm'),[{name:'지도안 작성',sec:3600}]);
-  o.querySelector('#s2rev').onclick=()=>{persist();lpReview(s)};
+  const drawSteps=()=>{
+    const bar=o.querySelector('#s2lpsteps');
+    bar.innerHTML=steps.map(st=>{
+      const on=state.view==='step' && +state.cur===st.k;
+      const ck=lpHasDraft(state, st.k)?'✓ ':'';
+      return `<button type="button" class="sbtn ${on?'pri':''}" data-go="${st.k}">${ck}${esc(lpStepLabel(st))}</button>`;
+    }).join('')+`<button type="button" class="sbtn" data-go="review">전체 검토</button>`;
+    bar.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{
+      persistFields();
+      if(b.dataset.go==='review'){state.cur='review';lpSave(s,state);lpReview(s);return}
+      state.cur=+b.dataset.go; state.view='step'; lpSave(s,state); draw();
+      if(state.tmode==='fast') timerJump(state.cur-1);
+    });
+  };
+  const bindBody=()=>{
+    o.querySelectorAll('textarea.s2lpact, textarea.s2lpnote').forEach(t=>t.oninput=()=>{persistFields();drawSteps()});
+    const ctx=o.querySelector('.s2lpctx');
+    if(ctx) ctx.ontoggle=()=>{state.ctxOpen=ctx.open;lpSave(s,state)};
+    const all=o.querySelector('#s2lpjall');
+    if(all) all.onclick=()=>{persistFields();state.showAllJ=!state.showAllJ;draw()};
+    const prev=o.querySelector('#s2lpprev');
+    if(prev) prev.onclick=()=>{persistFields();state.cur=Math.max(1,(+state.cur||1)-1);lpSave(s,state);draw();if(state.tmode==='fast')timerJump(state.cur-1)};
+    const next=o.querySelector('#s2lpnext');
+    if(next) next.onclick=()=>{
+      persistFields();
+      if((+state.cur||1)>=steps.length){state.cur='review';lpSave(s,state);lpReview(s);return}
+      state.cur=(+state.cur||1)+1; lpSave(s,state); draw();
+      if(state.tmode==='fast') timerJump(state.cur-1);
+    };
+    const rev=o.querySelector('#s2lprevall');
+    if(rev) rev.onclick=()=>{persistFields();state.cur='review';lpSave(s,state);lpReview(s)};
+  };
+  const draw=()=>{
+    persistFields();
+    o.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('on', b.dataset.view===state.view));
+    o.querySelectorAll('[data-tm]').forEach(b=>b.classList.toggle('pri', b.dataset.tm===state.tmode));
+    drawSteps();
+    const body=o.querySelector('#s2lpbody');
+    if(state.view==='all') body.innerHTML=lpAllBody(s, state, steps);
+    else{
+      const st=steps.find(x=>x.k===+state.cur)||steps[0];
+      state.cur=st.k;
+      body.innerHTML=lpStepBody(s, state, st, steps);
+    }
+    bindBody();
+  };
+  o.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{persistFields();state.view=b.dataset.view;lpSave(s,state);draw()});
+  o.querySelectorAll('[data-tm]').forEach(b=>b.onclick=()=>{
+    persistFields();state.tmode=b.dataset.tm;lpSave(s,state);
+    lpMountTimer(o.querySelector('.s2tm'), s, state, steps);
+    o.querySelectorAll('[data-tm]').forEach(x=>x.classList.toggle('pri', x.dataset.tm===state.tmode));
+  });
+  lpMountTimer(o.querySelector('.s2tm'), s, state, steps);
+  draw();
+}
+function lpMineTable(s, state){
+  const steps=lpSteps(s);
+  const byK={}; steps.forEach(st=>byK[st.k]=st);
+  const rows=(s.rows||[]).map(r=>{
+    const stage=r[0]||'', elem=r[1]||'';
+    if(typeof r[2]==='number'){
+      const st=byK[r[2]]||{k:r[2], stage, elem, min:''};
+      const v=state.steps[r[2]]||lpBlank();
+      const mine=`<div><b>교수·학습 활동</b><p>${md(v.act||'(비어 있음)')}</p></div>
+        <div><b>자료 및 유의점</b><p>${md(v.note||'(비어 있음)')}</p></div>`;
+      const ans=(s.ans||[])[r[2]-1];
+      const ex=ans?(Array.isArray(ans[1])?ans[1].map(p=>`<p>${md(p)}</p>`).join(''):`<p>${md(ans[1]||'')}</p>`):'';
+      return `<tr>
+        <td>${esc(stage)}<div class="small mut">${st.min?st.min+'분':''}</div></td>
+        <td>${esc(elem)}<div class="small mut">작성 부분 ${r[2]}</div></td>
+        <td>${mine}</td>
+        <td>${ex}${ans?noteBtn(ans[0]||('작성란 '+r[2]), Array.isArray(ans[1])?ans[1].join('\n'):String(ans[1]||'')):''}</td>
+      </tr>`;
+    }
+    return `<tr>
+      <td>${esc(stage)}</td>
+      <td>${esc(elem)}</td>
+      <td class="mut">${esc(typeof r[2]==='string'?r[2]:'')}</td>
+      <td class="mut">안내 문구</td>
+    </tr>`;
+  }).join('');
+  return `<div class="s2jwrap"><table class="s2lptable">
+    <thead><tr><th>단계</th><th>학습 요소</th><th>내 작성 내용</th><th>예시답안</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
 }
 function lpReview(s){
-  const mine=lsGet(KEY.lp(s.no),{});
-  const mineHTML=stageOrder(s).seen.map(st=>`<div class="s2ansb"><b>${esc(st)}</b><p>${md(mine[st]||'(비어 있음)')}</p></div>`).join('');
+  const state=lpLoad(s);
+  state.cur='review'; lpSave(s, state);
+  const full=lpSteps(s).map(st=>{
+    const v=state.steps[st.k]||lpBlank();
+    return `[작성 부분 ${st.k} · ${st.stage} · ${st.elem}]\n${v.act||''}${v.note?'\n자료 및 유의점: '+v.note:''}`;
+  }).join('\n\n');
   const o=open(`<button type="button" class="sbtn s2back">← 지도안 목록</button>
-    <div class="s2stage">지도안 검토</div>
-    <div class="s2cmp">
-      <div><h3>내 지도안</h3>${mineHTML}</div>
-      <div><h3>예시 답안</h3>${ansHTML(s.ans)}</div>
-    </div>
-    <div class="s2mtabs">
-      <button type="button" class="sbtn on" data-tab="me">내 지도안</button>
-      <button type="button" class="sbtn" data-tab="ex">예시 답안</button>
-    </div>
+    <div class="s2stage">전체 검토 · 예시답안</div>
+    ${lpCtxHTML(s, window.innerWidth>=760)}
+    <h3>지도안 전체</h3>
+    ${lpMineTable(s, state)}
+    ${noteBtn('내 지도안 · '+s.no+'회', full)}
     ${scoreHTML('lp',s.no,s.points)}
     <div class="s2tmbtns"><button type="button" class="sbtn" id="s2edit">다시 쓰기</button><button type="button" class="sbtn pri" id="s2list">목록</button></div>`, lpMenu);
   scoreBind(o,'lp',s.no,s.points);bindNotes(o);
-  const cmp=o.querySelector('.s2cmp');cmp.dataset.show='me';
-  o.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{
-    o.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('on',x===b));
-    cmp.dataset.show=b.dataset.tab;
-  });
-  o.querySelector('#s2edit').onclick=()=>lpRun(s.no);
+  o.querySelector('#s2edit').onclick=()=>{
+    const st=lpLoad(s); st.cur=1; lpSave(s, st); lpRun(s.no);
+  };
   o.querySelector('#s2list').onclick=()=>lpMenu();
 }
 
