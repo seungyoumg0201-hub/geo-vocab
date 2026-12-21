@@ -668,7 +668,8 @@ function s2RecBind(o){const b=o.querySelector('#s2rec');if(!b)return;b.onclick=a
   S2R.rec.onstop=()=>{st.getTracks().forEach(t=>t.stop());if(S2R.url)URL.revokeObjectURL(S2R.url);const bl=new Blob(S2R.chunks,{type:S2R.rec.mimeType||'audio/webm'});S2R.url=URL.createObjectURL(bl);b.textContent='🎙 다시 녹음';const out=o.querySelector('#s2recout');if(out)out.innerHTML=`<audio controls src="${S2R.url}"></audio> <a download="2차연습_${kstYMD()}.webm" href="${S2R.url}">저장</a>`};
   S2R.rec.start();b.textContent='⏹ 녹음 중지'}catch(e){toast('마이크 권한이 필요해요')}}}
 function s2Stop(){clearInterval(S2T.iv);try{if(S2R.rec&&S2R.rec.state=='recording')S2R.rec.stop()}catch(e){}}
-function s2Menu(){const d=s2();const due=s2CardDue().length;
+function s2Menu(){if(window.S2P){S2P.open();return}if(window.__s2pLoading)return;window.__s2pLoading=1;const s=document.createElement('script');s.src='s2p.js?v='+((document.querySelector('meta[name="app-version"]')||{}).content||'');s.onload=()=>{window.__s2pLoading=0;if(window.S2P)S2P.open();else toast('2차 연습을 열지 못했어요')};s.onerror=()=>{window.__s2pLoading=0;toast('2차 연습 자료를 불러오지 못했어요')};document.head.appendChild(s)}
+function s2MenuOld(){const d=s2();const due=s2CardDue().length;
  ov(`<h2>🎤 서울 2차 연습</h2><p class="small mut">2027학년도 서울: 지도안·수업실연 1/20(수), 심층면접 1/21(목). <span class="s2b ok">공식</span>은 교육청 공고, <span class="s2b warn">복원</span>은 후기, <span class="s2b mut">연습</span>은 기출이 아닌 연습 템플릿이에요.</p>
  <div class="plgrid s2grid"><button class="sbtn" data-s="lec"><b>📖 교육정책 특강</b><br><span class="small">서울교육 2기 비전·5대 방향</span></button>
  <button class="sbtn" data-s="cards"><b>🗂 정책 암기 카드</b><br><span class="small">${(d.cards||[]).length}장 · 오늘 ${due}</span></button>
@@ -1104,7 +1105,7 @@ function wordMenu(){const o=ov(`<h2>🃏 단어학습</h2><p class="mut">용어�
 function memMenu(){const o=ov(`<h2>🧠 암기학습</h2><p class="mut">서술형 답안을 통째로 떠올리고 말하는 단계.</p><div class="plgrid big3">
  <button class="sbtn big" id="mm1"><b>📝 16주 스터디 서술 Q&amp;A</b><br><span class="small">${wbd().w16.length}문항</span></button>
  <button class="sbtn big" id="mm2"><b>🔁 놓친 것 다시 쓰기</b><br><span class="small">복습 대기 우선</span></button>
- <button class="sbtn big" id="mm3"><b>🎤 서울 2차 연습</b><br><span class="small">면접·실연·지도안·정책</span></button></div>`);
+ <button class="sbtn big" id="mm3"><b>🎤 서울 2차 실전 연습</b><br><span class="small">면접·실연·지도안·가이드</span></button></div>`);
  const c=id=>o.querySelector('#'+id);c('mm1').onclick=()=>{S.lastStart={m:'mem'};save();const P=kwPool('w16');P.length?kwRun(kwOrder(P,S.kwN||20),'📝 16주 서술'):toast('이 과목 범위에 문항이 없어요')};
  c('mm2').onclick=()=>{const sn=kwSeen();const P=passAll().filter(x=>sn[seenKey(x)]&&kwHot(x));P.length?kwRun(shuffle(P).slice(0,S.kwN||20),'🔁 놓친 것'):toast('놓친 문항이 없어요')};c('mm3').onclick=()=>{ovClose();s2Menu()}}
 let goRaw=go;
@@ -1117,6 +1118,7 @@ let goRaw=go;
 // 홈 정리: 단발 버튼 제거 → 패스 카드 + 3모드
 (function(){const _rh=renderHome;renderHome=function(){_rh.apply(this,arguments);const v=$('#v-home');if(!v)return;['#lsbtn','#s2btn','#ftbtn','#sqbtnh','#ecbtnh'].forEach(s=>v.querySelectorAll(s).forEach(e=>e.remove()));v.querySelectorAll('.passcard,.modes3').forEach(e=>e.remove());
  v.insertAdjacentHTML('afterbegin',passCard()+`<div class="kpis modes3"><button class="kpi" data-go="word"><b>🃏</b><span>단어학습<br><small>카드·5지선다</small></span></button><button class="kpi" data-go="kw"><b>✍️</b><span>인출학습<br><small>키워드·빈칸</small></span></button><button class="kpi" data-go="mem"><b>🧠</b><span>암기학습<br><small>서술·놓친 것</small></span></button></div>`);{const pc=v.querySelector('.passcard'),ms=v.querySelector('.modes3');pc&&ms&&pc.querySelector('.mslot').replaceWith(ms)}passBind(v);v.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go))}})();
+(function(){const _rh=renderHome;renderHome=function(){_rh.apply(this,arguments);const v=$('#v-home');if(!v||v.querySelector('#s2pbtn'))return;v.insertAdjacentHTML('afterbegin','<button type="button" class="s2phome" id="s2pbtn"><b>서울 2차 실전 연습</b><span>심층면접 20회 · 수업실연 40회 · 지도안 40회</span></button>');v.querySelector('#s2pbtn').onclick=()=>s2Menu()}})();
 // 키워드 인출 해설: 확인된 연결 용어(대비 개념·관련 용어)를 탭하면 카드
 function relLinks(t){if(!t)return '';const out=[];const vs=vsKey(t);if(vs&&findT(vs.other))out.push(['대비',findT(vs.other).term]);(t.distractors||[]).slice(0,4).forEach(d=>{const x=findT(d);x&&x.term!=t.term&&out.push(['혼동',x.term])});
  const seen=new Set();const L=out.filter(([_,n])=>!seen.has(n)&&seen.add(n));return L.length?`<div class="rel small"><b>연결 용어</b> ${L.map(([k,n])=>`<button class="chip" data-rt="${esc(n)}">${k} · ${esc(n)}</button>`).join(' ')}</div>`:''}
@@ -2027,3 +2029,6 @@ function openKnown(){let sb='전체',q='';const draw=()=>{const all=knownList(),
  const o=ov(`<h2>✅ 알아요 카드</h2><div id="knb"></div>`);draw()}
 function knownUndo(k,g){try{snap([k])}catch(e){}if(g==2){gvHard(k,'known')}else{marks[k]='bad';srs[k]=sched(srs[k],1)}save();try{navBadge()}catch(e){}toast((g==2?'헷갈려요':'몰라요')+'로 옮겼어요 · 복습에 다시 나와요: '+k)}
 (function(){if(typeof renderData!='function')return;const _r=renderData;renderData=function(){_r.apply(this,arguments);const v=$('#v-data');if(!v||v.querySelector('#knopen'))return;const bx=v.querySelector('.box');if(bx){bx.insertAdjacentHTML('afterbegin',`<div class="row"><button class="sbtn pri" id="knopen">✅ 알아요 카드 보기 (${knownList().length})</button></div>`);v.querySelector('#knopen').onclick=openKnown}}})();
+(function(){const _rh=renderHome;renderHome=function(){_rh.apply(this,arguments);const v=$('#v-home');if(!v||v.querySelector('#s2pbtn'))return;const html='<button type="button" class="s2phome" id="s2pbtn"><b>서울 2차 실전 연습</b><span>심층면접 20회 · 수업실연 40회 · 지도안 40회</span></button>';const home=v.querySelector('.flhome')||v;home.insertAdjacentHTML('afterbegin',html);const b=v.querySelector('#s2pbtn');if(b)b.onclick=()=>s2Menu()};
+ const _mm=moreMenu;moreMenu=function(){_mm.apply(this,arguments);const box=document.querySelector('#plov .moremenu');if(!box||box.querySelector('#mms2'))return;box.insertAdjacentHTML('afterbegin','<button class="sbtn" id="mms2">서울 2차 실전 연습</button>');const b=box.querySelector('#mms2');if(b)b.onclick=()=>{ovClose();s2Menu()}};
+ try{renderHome()}catch(e){}})();
