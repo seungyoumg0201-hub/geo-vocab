@@ -44,7 +44,7 @@ function open(html, backFn){
   if(back) back.onclick=()=>(backFn||home)();
   return o;
 }
-function home(){stopAll();load().then(renderHome).catch(()=>open('<h2>서울 2차 실전 연습</h2><p>자료를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.</p>'))}
+function home(){stopAll();document.onkeydown=null;load().then(renderHome).catch(()=>open('<h2>서울 2차 실전 연습</h2><p>자료를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.</p>'))}
 
 /* ---- timer ---- */
 const TM={iv:null,left:0,run:false,free:false,i:0,phases:[],onPhase:null,box:null};
@@ -184,6 +184,7 @@ function scoreHTML(kind,no,points){
         <button type="button" class="sbtn ${v==='ok'?'ok':''}" data-g="ok">적절</button>
         <button type="button" class="sbtn ${v==='mid'?'mid':''}" data-g="mid">보완</button>
         <button type="button" class="sbtn ${v==='miss'?'bad':''}" data-g="miss">누락</button>
+        ${(v==='mid'||v==='miss')?noteBtn('보완·누락', p):''}
       </div>
     </div>`;
   }).join('');
@@ -204,10 +205,17 @@ function scoreBind(root,kind,no,points){
       const cur=getScore(kind,no);cur[row.dataset.i]=b.dataset.g;saveScore(kind,no,cur);
       row.querySelectorAll('[data-g]').forEach(x=>x.classList.remove('ok','mid','bad'));
       b.classList.add(b.dataset.g==='ok'?'ok':b.dataset.g==='mid'?'mid':'bad');
+      const old=row.querySelector('.s2noteadd'); if(old) old.remove();
+      if(b.dataset.g==='mid'||b.dataset.g==='miss'){
+        const p=(points||[])[+row.dataset.i]||'';
+        row.querySelector('.s2ptb').insertAdjacentHTML('beforeend', noteBtn('보완·누락', p));
+        bindNotes(row);
+      }
       paint();
     });
   });
   paint();
+  bindNotes(box);
 }
 function noteBtn(cat,text){
   return `<button type="button" class="sbtn s2noteadd" data-cat="${esc(cat)}" data-tx="${esc(text)}">만능 노트에 담기</button>`;
@@ -218,28 +226,33 @@ function bindNotes(root){
     lsSet(KEY.notes,N.slice(0,200));toast('만능 노트에 담았습니다');
   });
 }
+function needsFix(kind,no){
+  const map=getScore(kind,no);
+  return Object.values(map||{}).some(v=>v==='mid'||v==='miss');
+}
+function roundBadge(kind,no,doneList){
+  if(needsFix(kind,no)) return '<span class="s2need">보완 필요</span>';
+  if((doneList||[]).includes(no)) return '<span class="s2done">완료</span>';
+  return '';
+}
 function weakness(){
-  const s=scores(),bag={};
-  Object.values(s).forEach(map=>{
-    Object.entries(map||{}).forEach(([k,v])=>{
-      if(v!=='mid'&&v!=='miss')return;
-      const key=k; bag[key]=(bag[key]||0)+(v==='miss'?2:1);
-    });
-  });
-  // better: collect point texts
+  const s=scores();
   const items=[];
-  const add=(kind,list,ptsKey)=>{
+  const add=(kind,list,label)=>{
     list.forEach(set=>{
       const map=s[kind+':'+set.no]||{};
-      (set[ptsKey]||[]).forEach((p,i)=>{
-        const v=map[i];if(v==='mid'||v==='miss')items.push({t:p,v,kind,no:set.no});
+      (set.points||[]).forEach((p,i)=>{
+        const v=map[i];
+        if(v==='mid'||v==='miss') items.push({t:p,v,kind,no:set.no,label});
       });
     });
   };
-  if(DATA){add('iv',DATA.interview_mocks,'points');add('demo',DATA.lesson_demo_mocks,'points');add('lp',DATA.lesson_demo_mocks,'points')}
-  const cnt={};
-  items.forEach(x=>{const k=x.t;cnt[k]=cnt[k]||{t:k,n:0,miss:0,mid:0};cnt[k].n++;if(x.v==='miss')cnt[k].miss++;else cnt[k].mid++});
-  return Object.values(cnt).sort((a,b)=>b.miss-a.miss||b.n-a.n).slice(0,6);
+  if(DATA){
+    add('iv',DATA.interview_mocks,'면접');
+    add('demo',DATA.lesson_demo_mocks,'실연');
+    add('lp',DATA.lesson_demo_mocks,'지도안');
+  }
+  return items.sort((a,b)=>(a.v==='miss'?0:1)-(b.v==='miss'?0:1)||a.no-b.no).slice(0,8);
 }
 function todayPick(){
   const d=done();
@@ -256,7 +269,7 @@ function todayPick(){
 function jesiHTML(jesi){
   return (jesi||[]).map(j=>{
     const [lab,body,src]=j;
-    return `<div class="s2jesi"><div class="s2jl">${esc(lab)}</div><div class="s2jb">${String(body||'').includes('<')?safeHtml(body):md(body)}</div>${src?`<div class="s2js">${esc(src)}</div>`:''}</div>`;
+    return `<div class="s2jesi"><div class="s2jl">${esc(lab)}</div><div class="s2jb">${String(body||'').includes('<')?safeHtml(body):md(body)}</div></div>`;
   }).join('');
 }
 function qBlock(title,q){
@@ -335,9 +348,10 @@ function renderHome(){
       <div class="s2kpi"><b>${d.lp.length}</b><span>지도안 완료 / 40</span></div>
       <div class="s2kpi"><b>${N.length}</b><span>만능 노트</span></div>
     </div>
-    <div class="s2weak"><b>약점 요약</b>${weak.length?`<ul>${weak.map(w=>`<li>${esc(w.t)} <span class="small mut">누락 ${w.miss} · 보완 ${w.mid}</span></li>`).join('')}</ul>`:'<p class="small mut">아직 누락·보완으로 표시한 항목이 없습니다. 채점실에서 점검하면 여기에 모입니다.</p>'}</div>
+    <div class="s2weak"><b>약점 요약</b>${weak.length?`<div class="s2weaklist">${weak.map((w,i)=>`<button type="button" class="s2weakitem" data-w="${i}"><b>${esc(w.label)} ${w.no}회</b> · ${w.v==='miss'?'누락':'보완'}<span>${esc(w.t)}</span></button>`).join('')}</div>`:'<p class="small mut">아직 누락·보완으로 표시한 항목이 없습니다. 채점실에서 점검하면 여기에 모입니다.</p>'}</div>
     <div class="plgrid s2grid">
       <button type="button" class="sbtn" data-m="iv"><b>심층면접 실전 연습</b><br><span class="small">20회 · 구상 15분 / 답변 15분</span></button>
+      <button type="button" class="sbtn" data-m="fc"><b>면접 필수 암기카드</b><br><span class="small">87장 · 시책 · 답변 프레임</span></button>
       <button type="button" class="sbtn" data-m="demo"><b>수업실연 실전 연습</b><br><span class="small">40회 · 구상 20분 / 실연 20분</span></button>
       <button type="button" class="sbtn" data-m="lp"><b>지도안 작성 실전 연습</b><br><span class="small">40회 · 단계별 작성</span></button>
       <button type="button" class="sbtn" data-m="guide"><b>2차 핵심 가이드</b><br><span class="small">시책 · 모형 · 판서 · 약도 · 성취기준</span></button>
@@ -346,19 +360,28 @@ function renderHome(){
   </div>`);
   o.querySelector('#s2goiv').onclick=()=>ivRun(pick.iv);
   o.querySelector('#s2goles').onclick=()=>pick.kind==='demo'?demoRun(pick.no):lpRun(pick.no);
-  o.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>({iv:ivMenu,demo:demoMenu,lp:lpMenu,guide:guideView,notes:notesView}[b.dataset.m]()));
+  o.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>({iv:ivMenu,fc:fcOpen,demo:demoMenu,lp:lpMenu,guide:guideView,notes:notesView}[b.dataset.m]()));
+  o.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>{
+    const w=weak[+b.dataset.w]; if(!w)return;
+    if(w.kind==='iv') ivScore(DATA.interview_mocks.find(x=>x.no===w.no));
+    else if(w.kind==='demo') demoRun(w.no);
+    else lpReview(DATA.lesson_demo_mocks.find(x=>x.no===w.no));
+  });
 }
 
 /* ---- interview ---- */
-function ivMenu(){
+function ivMenu(onlyFix){
   const d=done();
+  const list=DATA.interview_mocks.filter(s=>!onlyFix||needsFix('iv',s.no));
   const o=open(`<button type="button" class="sbtn s2back">← 2차 메뉴</button>
     <h2>심층면접 실전 연습</h2>
     <p class="small mut">구상실에서 구상형 1·2를 한 화면에 보고 15분 동안 메모한 뒤, 평가실에서 15분 동안 답합니다.</p>
-    <div class="s2list">${DATA.interview_mocks.map(s=>`<button type="button" class="sbtn s2row" data-n="${s.no}">
+    <div class="s2tmbtns"><button type="button" class="sbtn ${onlyFix?'pri':''}" id="s2fixonly">보완 필요 회차만 보기</button></div>
+    <div class="s2list">${list.map(s=>`<button type="button" class="sbtn s2row" data-n="${s.no}">
       <b>${s.no}회</b> <span class="small">${esc((s.areas||[]).join(' · '))}</span>
-      ${d.iv.includes(s.no)?'<span class="s2done">완료</span>':''}
-    </button>`).join('')}</div>`, home);
+      ${roundBadge('iv',s.no,d.iv)}
+    </button>`).join('')||'<p class="mut">보완이 필요한 회차가 없습니다.</p>'}</div>`, home);
+  o.querySelector('#s2fixonly').onclick=()=>ivMenu(!onlyFix);
   o.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>ivRun(+b.dataset.n));
 }
 function ivSheet(s){
@@ -425,6 +448,7 @@ function ivAnswer(s){
   o.querySelector('#s2score').onclick=()=>{persist();ivScore(s)};
 }
 function ivScore(s){
+  if(!s) return ivMenu();
   const mine=lsGet(KEY.ivans(s.no),{});
   const memo=lsGet(KEY.memo(s.no),'');
   const labels={memo:'구상 메모',add1:'추가 1',jd:'즉답',add2:'추가 2'};
@@ -458,15 +482,18 @@ function ivScore(s){
 }
 
 /* ---- demo ---- */
-function demoMenu(){
+function demoMenu(onlyFix){
   const d=done();
+  const list=DATA.lesson_demo_mocks.filter(s=>!onlyFix||needsFix('demo',s.no));
   const o=open(`<button type="button" class="sbtn s2back">← 2차 메뉴</button>
     <h2>수업실연 실전 연습</h2>
     <p class="small mut">구상 20분 뒤 실연 20분. 문제지와 자료지를 보고 판서·발문을 준비합니다.</p>
-    <div class="s2list">${DATA.lesson_demo_mocks.map(s=>`<button type="button" class="sbtn s2row" data-n="${s.no}">
+    <div class="s2tmbtns"><button type="button" class="sbtn ${onlyFix?'pri':''}" id="s2fixonly">보완 필요 회차만 보기</button></div>
+    <div class="s2list">${list.map(s=>`<button type="button" class="sbtn s2row" data-n="${s.no}">
       <b>${s.no}회</b> <span class="small">${esc(s.grade)} · ${esc(s.topic)}</span>
-      ${d.demo.includes(s.no)?'<span class="s2done">완료</span>':''}
-    </button>`).join('')}</div>`, home);
+      ${roundBadge('demo',s.no,d.demo)}
+    </button>`).join('')||'<p class="mut">보완이 필요한 회차가 없습니다.</p>'}</div>`, home);
+  o.querySelector('#s2fixonly').onclick=()=>demoMenu(!onlyFix);
   o.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>demoRun(+b.dataset.n));
 }
 function lessonHead(s,kind){
@@ -537,15 +564,18 @@ function demoRun(no){
 }
 
 /* ---- lesson plan ---- */
-function lpMenu(){
+function lpMenu(onlyFix){
   const d=done();
+  const list=DATA.lesson_demo_mocks.filter(s=>!onlyFix||needsFix('lp',s.no));
   const o=open(`<button type="button" class="sbtn s2back">← 2차 메뉴</button>
     <h2>지도안 작성 실전 연습</h2>
     <p class="small mut">작성 부분 1부터 차례로 이어 씁니다. 20분 빠른 분할 또는 60분 실전으로 연습할 수 있고, 초안은 이 기기에 자동 저장됩니다.</p>
-    <div class="s2list">${DATA.lesson_demo_mocks.map(s=>`<button type="button" class="sbtn s2row" data-n="${s.no}">
+    <div class="s2tmbtns"><button type="button" class="sbtn ${onlyFix?'pri':''}" id="s2fixonly">보완 필요 회차만 보기</button></div>
+    <div class="s2list">${list.map(s=>`<button type="button" class="sbtn s2row" data-n="${s.no}">
       <b>${s.no}회</b> <span class="small">${esc(s.grade)} · ${esc(s.topic)}</span>
-      ${d.lp.includes(s.no)?'<span class="s2done">완료</span>':''}
-    </button>`).join('')}</div>`, home);
+      ${roundBadge('lp',s.no,d.lp)}
+    </button>`).join('')||'<p class="mut">보완이 필요한 회차가 없습니다.</p>'}</div>`, home);
+  o.querySelector('#s2fixonly').onclick=()=>lpMenu(!onlyFix);
   o.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>lpRun(+b.dataset.n));
 }
 function stageOrder(s){
@@ -879,6 +909,127 @@ function lpReview(s){
   o.querySelector('#s2list').onclick=()=>lpMenu();
 }
 
+/* ---- interview flashcards ---- */
+let CARDS=null, cardP=null;
+function loadCards(){
+  if(CARDS) return Promise.resolve(CARDS);
+  if(cardP) return cardP;
+  cardP=fetch('data_2cha_flashcards.json'+(VER?'?v='+VER:''),{cache:'no-cache'}).then(r=>{
+    if(!r.ok) throw new Error('cards');
+    return r.json();
+  }).then(d=>{CARDS=Array.isArray(d)?d:[];return CARDS}).catch(err=>{cardP=null;throw err});
+  return cardP;
+}
+const FC={cat:'전체', pri:'전체', st:'전체', q:'', shuffle:false, order:null, i:0, flip:false, hint:false};
+function fcState(){return lsGet('gv_s2p_fc',{})}
+function fcSave(id,v){const s=fcState(); if(v) s[id]=v; else delete s[id]; lsSet('gv_s2p_fc',s)}
+function fcStatus(id){return fcState()[id]||''}
+function fcOpen(){
+  loadCards().then(()=>fcView()).catch(()=>open('<button type="button" class="sbtn s2back">← 2차 메뉴</button><h2>면접 필수 암기카드</h2><p>카드를 불러오지 못했습니다.</p>', home));
+}
+function fcPool(){
+  const all=CARDS||[];
+  let L=all.filter(c=>{
+    if(FC.cat!=='전체' && c.category!==FC.cat) return false;
+    if(FC.pri!=='전체' && c.priority!==FC.pri) return false;
+    const st=fcStatus(c.id);
+    if(FC.st==='미학습' && st) return false;
+    if(FC.st==='다시보기' && st!=='review' && st!=='focus') return false;
+    if(FC.st==='암기완료' && st!=='done') return false;
+    if(FC.q){
+      const blob=[c.front_question,c.front_hint,c.back_core,(c.back_keywords||[]).join(' '),c.category,c.subtopic].join(' ').toLowerCase();
+      if(!blob.includes(FC.q)) return false;
+    }
+    return true;
+  });
+  if(FC.shuffle){
+    if(!FC.order || FC.order.length!==L.length || FC.order.some(id=>!L.find(c=>c.id===id))){
+      FC.order=L.map(c=>c.id).sort(()=>Math.random()-.5);
+    }
+    L=FC.order.map(id=>L.find(c=>c.id===id)).filter(Boolean);
+  }else FC.order=null;
+  return L;
+}
+function fcView(){
+  const cats=['전체',...new Set((CARDS||[]).map(c=>c.category))];
+  const doneN=(CARDS||[]).filter(c=>fcStatus(c.id)==='done').length;
+  const total=(CARDS||[]).length||87;
+  const o=open(`<button type="button" class="sbtn s2back">← 2차 메뉴</button>
+    <h2>면접 필수 암기카드</h2>
+    <div class="s2fcprog"><div class="bar"><i style="width:${Math.round(doneN/total*100)}%"></i></div><span>암기 완료 ${doneN} / ${total}</span></div>
+    <div class="s2chips" id="s2fccat">${cats.map(c=>{
+      const n=c==='전체'?total:(CARDS||[]).filter(x=>x.category===c).length;
+      return `<button type="button" class="sbtn ${FC.cat===c?'pri':''}" data-cat="${esc(c)}">${esc(c)}(${n})</button>`;
+    }).join('')}</div>
+    <div class="s2chips" id="s2fcpri">${['전체','필수','핵심','심화'].map(c=>`<button type="button" class="sbtn ${FC.pri===c?'pri':''}" data-pri="${c}">${c}</button>`).join('')}</div>
+    <div class="s2chips" id="s2fcst">${['전체','미학습','다시보기','암기완료'].map(c=>`<button type="button" class="sbtn ${FC.st===c?'pri':''}" data-st="${c}">${c}</button>`).join('')}</div>
+    <div class="s2fcbar">
+      <input id="s2fcq" class="s2search" placeholder="키워드 검색" value="${esc(FC.q)}">
+      <button type="button" class="sbtn ${FC.shuffle?'pri':''}" id="s2fcsh">순서 섞기</button>
+    </div>
+    <div id="s2fccard"></div>`, home);
+  const draw=()=>{
+    const L=fcPool();
+    if(FC.i>=L.length) FC.i=Math.max(0,L.length-1);
+    const box=o.querySelector('#s2fccard');
+    if(!L.length){box.innerHTML='<p class="mut">조건에 맞는 카드가 없습니다.</p>';return}
+    const c=L[FC.i], st=fcStatus(c.id);
+    const geo=(c.back_geo_link||'').trim();
+    box.innerHTML=`<div class="s2fccnt">${FC.i+1} / ${L.length}</div>
+      <article class="s2fcard ${FC.flip?'s2fcopen':''}" id="s2fcard">
+        <div class="s2fcbadges"><span class="s2b">${esc(c.category)}</span><span class="s2b ${c.priority==='필수'?'ok':c.priority==='핵심'?'warn':'mut'}">${esc(c.priority)}</span></div>
+        ${FC.flip?`<div class="s2fcq">${md(c.back_core)}</div>
+          <div class="s2fckw">${(c.back_keywords||[]).map(k=>`<span>${esc(k)}</span>`).join('')}</div>
+          ${c.back_interview_tip?`<div class="s2fctip"><b>면접 적용</b><p>${md(c.back_interview_tip)}</p></div>`:''}
+          ${geo?`<div class="s2fcgeo"><b>지리 교과·담임 연계</b><p>${md(geo)}</p></div>`:''}
+          ${noteBtn('암기카드', [c.front_question,c.back_core,(c.back_keywords||[]).join(', '),c.back_interview_tip,geo].filter(Boolean).join('\n'))}`
+        :`<div class="s2fcq">${md(c.front_question)}</div>
+          ${FC.hint&&c.front_hint?`<div class="s2fchint">힌트: ${esc(c.front_hint)}</div>`:`<button type="button" class="sbtn" id="s2fchint">힌트 보기</button>`}
+          <button type="button" class="sbtn pri" id="s2fcgo">핵심 확인</button>`}
+      </article>
+      <div class="s2fcnav">
+        <button type="button" class="sbtn" id="s2fcprev">← 이전</button>
+        <button type="button" class="sbtn" id="s2fcnext">다음 →</button>
+      </div>
+      <div class="s2fcchk">
+        <button type="button" class="sbtn ${st==='done'?'ok':''}" data-fc="done">암기 완료</button>
+        <button type="button" class="sbtn ${st==='review'?'mid':''}" data-fc="review">헷갈림(다시보기)</button>
+        <button type="button" class="sbtn ${st==='focus'?'bad':''}" data-fc="focus">집중 복습</button>
+      </div>`;
+    bindNotes(box);
+    const flip=()=>{FC.flip=!FC.flip;FC.hint=false;draw()};
+    const go=box.querySelector('#s2fcgo'); if(go) go.onclick=e=>{e.stopPropagation();FC.flip=true;draw()};
+    const hint=box.querySelector('#s2fchint'); if(hint) hint.onclick=e=>{e.stopPropagation();FC.hint=true;draw()};
+    box.querySelector('#s2fcard').onclick=e=>{if(e.target.closest('button'))return; if(!FC.flip){FC.flip=true;draw()}};
+    box.querySelector('#s2fcprev').onclick=()=>{FC.i=(FC.i-1+L.length)%L.length;FC.flip=false;FC.hint=false;draw()};
+    box.querySelector('#s2fcnext').onclick=()=>{FC.i=(FC.i+1)%L.length;FC.flip=false;FC.hint=false;draw()};
+    box.querySelectorAll('[data-fc]').forEach(b=>b.onclick=()=>{fcSave(c.id,b.dataset.fc);fcView()});
+    let sx=null;
+    const card=box.querySelector('#s2fcard');
+    card.ontouchstart=e=>{sx=e.touches[0].clientX};
+    card.ontouchend=e=>{
+      if(sx==null)return;
+      const dx=e.changedTouches[0].clientX-sx; sx=null;
+      if(Math.abs(dx)<50)return;
+      if(dx<0) box.querySelector('#s2fcnext').click();
+      else box.querySelector('#s2fcprev').click();
+    };
+  };
+  o.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{FC.cat=b.dataset.cat;FC.i=0;FC.flip=false;FC.order=null;fcView()});
+  o.querySelectorAll('[data-pri]').forEach(b=>b.onclick=()=>{FC.pri=b.dataset.pri;FC.i=0;FC.flip=false;FC.order=null;fcView()});
+  o.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>{FC.st=b.dataset.st;FC.i=0;FC.flip=false;FC.order=null;fcView()});
+  o.querySelector('#s2fcq').oninput=e=>{FC.q=e.target.value.trim().toLowerCase();FC.i=0;FC.flip=false;FC.order=null;draw()};
+  o.querySelector('#s2fcsh').onclick=()=>{FC.shuffle=!FC.shuffle;FC.order=null;FC.i=0;FC.flip=false;fcView()};
+  document.onkeydown=e=>{
+    if(e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+    const L=fcPool(); if(!L.length)return;
+    if(e.key===' '){e.preventDefault();FC.flip=!FC.flip;FC.hint=false;draw()}
+    else if(e.key==='ArrowRight'){FC.i=(FC.i+1)%L.length;FC.flip=false;FC.hint=false;draw()}
+    else if(e.key==='ArrowLeft'){FC.i=(FC.i-1+L.length)%L.length;FC.flip=false;FC.hint=false;draw()}
+  };
+  draw();
+}
+
 /* ---- guide / notes ---- */
 function guideView(){
   const G=DATA.guide;
@@ -942,6 +1093,6 @@ window.S2P={
 
 const _ovClose=window.ovClose;
 if(typeof _ovClose==='function'){
-  window.ovClose=function(){stopAll();wide(false);return _ovClose.apply(this,arguments)};
+  window.ovClose=function(){stopAll();document.onkeydown=null;wide(false);return _ovClose.apply(this,arguments)};
 }
 })();
