@@ -36,10 +36,12 @@ function getScore(kind,no){return scores()[kind+':'+no]||{}}
 
 /* ---- overlay helpers ---- */
 function wide(on){const el=document.getElementById('plov');if(el)el.classList.toggle('s2wide',!!on)}
+function lpWide(on){const el=document.getElementById('plov');if(el)el.classList.toggle('s2lpwide',!!on)}
 function open(html, backFn){
   stopAll();
   const o=window.ov(html);
   wide(true);
+  lpWide(false);
   const back=o.querySelector('.s2back');
   if(back) back.onclick=()=>(backFn||home)();
   return o;
@@ -578,10 +580,32 @@ function lpMenu(onlyFix){
   o.querySelector('#s2fixonly').onclick=()=>lpMenu(!onlyFix);
   o.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>lpRun(+b.dataset.n));
 }
+function lpRowParts(r){
+  if(Array.isArray(r)){
+    const extra=r[4];
+    const extraObj=extra&&typeof extra==='object'&&!Array.isArray(extra)?extra:null;
+    return {
+      stage:r[0]||'', elem:r[1]||'', k:r[2], matsText:r[3]||'',
+      blank_box:(extraObj&& (extraObj.blank_box||extraObj.printed_box)) || (typeof extra==='string'?extra:null),
+      printed_box:extraObj&&extraObj.printed_box,
+      raw:r
+    };
+  }
+  if(r&&typeof r==='object'){
+    const k=r.k!=null?r.k:(r.write!=null?r.write:(r.no!=null&&r.elem?r.no:r[2]));
+    return {
+      stage:r.stage||r[0]||'', elem:r.elem||r.element||r[1]||'', k,
+      matsText:r.matsText||r.mats||r.jaryo||r[3]||'',
+      blank_box:r.blank_box||null, printed_box:r.printed_box||null, raw:r
+    };
+  }
+  return {stage:'', elem:String(r||''), k:null, matsText:'', blank_box:null, printed_box:null, raw:r};
+}
+function lpIsWriteK(k){return typeof k==='number' || (typeof k==='string' && /^\d+$/.test(k))}
 function stageOrder(s){
   const seen=[], groups={};
   (s.rows||[]).forEach(r=>{
-    const st=r[0]||'전개';
+    const st=lpRowParts(r).stage||'전개';
     if(!groups[st]){groups[st]=[];seen.push(st)}
     groups[st].push(r);
   });
@@ -613,12 +637,123 @@ function lpCondMap(s){
   });
   return {byK, general};
 }
+function lpPlain(html){
+  return String(html||'').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
+}
+function lpMatWide(body){
+  const html=String(body||'');
+  if(lpPlain(html).length>180) return true;
+  if(/<table[\s>]/i.test(html)){
+    if(/width\s*[:=]\s*["']?100%/i.test(html)) return true;
+    const first=(html.match(/<tr[\s\S]*?<\/tr>/i)||[''])[0];
+    if(((first.match(/<t[dh][\s>]/gi)||[]).length)>=4) return true;
+  }
+  return false;
+}
+function jaryoSheetHTML(jaryo, only){
+  const allow=only&&only.length?new Set(only.map(Number)):null;
+  const items=[];
+  (jaryo||[]).forEach((j,i)=>{
+    if(allow&&!allow.has(i+1)) return;
+    const title=Array.isArray(j)?j[0]:(j&&j.title)||('자료 '+(i+1));
+    const body=Array.isArray(j)?j[1]:(j&& (j.body||j.html||j.text)||j);
+    items.push({n:i+1, title, body, wide:lpMatWide(body)});
+  });
+  if(!items.length) return '<p class="small mut">이 작성 부분에 지정된 자료가 없습니다.</p>';
+  const multi=items.length>=2;
+  const span=items.map(it=>!!it.wide);
+  if(multi){
+    const compact=span.map((w,i)=>w?null:i).filter(i=>i!=null);
+    if(compact.length%2===1) span[compact[compact.length-1]]=true;
+  }
+  return `<div class="s2jsheet ${multi?'s2jmulti':''}">${items.map((it,idx)=>`<figure class="s2jcell ${span[idx]?'s2jspan':''}" data-j="${it.n}">
+    <figcaption class="s2jcap">&lt;자료 ${it.n}&gt;</figcaption>
+    ${it.title?`<div class="s2jttl">${esc(it.title)}</div>`:''}
+    <div class="s2jbody">${safeHtml(it.body)}</div>
+  </figure>`).join('')}</div>`;
+}
+function lpUnitText(s){
+  const u=s&&s.unit;
+  if(!u) return '';
+  if(typeof u==='string') return u.trim();
+  if(typeof u==='object') return [u.major,u.minor,u.title,u.name].filter(Boolean).join(' · ');
+  return String(u);
+}
+function lpSessionsHTML(s){
+  const arr=s&&s.sessions;
+  if(!Array.isArray(arr)||!arr.length) return '';
+  const rows=arr.map((it,i)=>{
+    if(it&&typeof it==='object') return {no:it.no||it.n|| (i+1), title:it.title||it.name||it.topic||''};
+    const t=String(it||'');
+    const m=t.match(/^(\d+)\s*차시\s*[:.\-]?\s*(.*)$/);
+    return {no:m?m[1]:(i+1), title:m?(m[2]||t):t};
+  });
+  return `<div class="s2lpsess"><b>&lt;차시 구성&gt;</b><table class="s2lpsesstab"><thead><tr><th>차시</th><th>학습 내용</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr><td>${esc(r.no)}차시</td><td>${esc(r.title)}</td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+function lpBoxNorm(box){
+  if(!box) return null;
+  if(typeof box==='string') return {title:'', html:box, blanks:[]};
+  if(Array.isArray(box)) return {title:'', html:box.join('\n'), blanks:[]};
+  if(typeof box==='object'){
+    return {
+      title:box.title||box.label||'',
+      html:box.html||box.body||box.text||box.content||'',
+      blanks:Array.isArray(box.blanks)?box.blanks:(Array.isArray(box.answers)?box.answers:[])
+    };
+  }
+  return null;
+}
+function lpLooksLikeBox(box){
+  if(!box) return false;
+  if(typeof box==='string'||Array.isArray(box)) return true;
+  if(typeof box!=='object') return false;
+  return !!(box.html||box.body||box.text||box.content||box.blanks||box.answers||box.title);
+}
+function lpBoxLookup(box, k){
+  if(!box) return null;
+  if(typeof box==='object' && !Array.isArray(box) && (box[k]!=null || box[String(k)]!=null) && !lpLooksLikeBox(box))
+    return box[k]||box[String(k)];
+  return box;
+}
+function lpStepBox(s, st){
+  return lpBoxNorm(st.blank_box||st.printed_box||lpBoxLookup(s.blank_box, st.k)||lpBoxLookup(s.printed_box, st.k));
+}
+function lpBoxHTML(box, reveal){
+  const b=lpBoxNorm(box); if(!b) return '';
+  let body=String(b.html||'');
+  const blanks=b.blanks||[];
+  if(!reveal){
+    blanks.forEach(x=>{
+      const ans=x&& (x.a||x.ans||x.answer);
+      const lab=x&& (x.l||x.lab||x.blank);
+      if(ans && body.includes(String(ans))) body=body.split(String(ans)).join(lab?`( ${lab} )`:'(    )');
+    });
+  }
+  const rendered=String(body).includes('<')?safeHtml(body):md(body);
+  const ansHTML=reveal&&blanks.length?`<ul class="s2lpboxans">${blanks.map(x=>{
+    const lab=x&& (x.l||x.lab||x.blank)||'';
+    const ans=x&& (x.a||x.ans||x.answer)||'';
+    return `<li>${lab?`<b>${esc(lab)}</b> `:''}${esc(ans)}</li>`;
+  }).join('')}</ul>`:'';
+  return `<div class="s2lpbox"><div class="s2lpboxh">${esc(b.title||'<응시자 작성 부분>')}</div><div class="s2lpboxb">${rendered}${ansHTML}</div></div>`;
+}
+function lpCtxOpen(state){
+  if(state && state.ctxOpen!=null) return !!state.ctxOpen;
+  if(typeof window==='undefined') return false;
+  return window.innerWidth>=760 && window.innerWidth<1024;
+}
+function lpFixedRows(s){
+  const extra=Array.isArray(s.fixed_rows)?s.fixed_rows:[];
+  return extra.map(r=>lpRowParts(r));
+}
 function lpSteps(s){
   const {byK}=lpCondMap(s);
-  const raw=(s.rows||[]).filter(r=>typeof r[2]==='number').map(r=>{
-    const k=+r[2], cond=byK[k]||'';
-    const mats=[...new Set([...lpMats(cond), ...lpMats(r[3])])].sort((a,b)=>a-b);
-    return {k, stage:r[0]||'전개', elem:r[1]||'', mats, matsText:r[3]||'', cond, lines:(s.wlines&&s.wlines[String(k)])||6};
+  const raw=(s.rows||[]).map(lpRowParts).filter(r=>lpIsWriteK(r.k)).map(r=>{
+    const k=+r.k, cond=byK[k]||'';
+    const mats=[...new Set([...lpMats(cond), ...lpMats(r.matsText)])].sort((a,b)=>a-b);
+    return {k, stage:r.stage||'전개', elem:r.elem||'', mats, matsText:r.matsText||'', cond, lines:(s.wlines&&s.wlines[String(k)])||6, blank_box:r.blank_box, printed_box:r.printed_box};
   });
   const total=+s.time||45, intro=5, close=5;
   const nDev=raw.filter(x=>/전개/.test(x.stage)).length||1;
@@ -689,9 +824,13 @@ function lpHasDraft(state, k){
 }
 function lpCtxHTML(s, openNow){
   const std=lpStdText(s);
-  const sum=`${s.grade} · ${s.n}명 · ${s.time}분 · ${s.topic}`;
+  const unit=lpUnitText(s);
+  const sess=lpSessionsHTML(s);
+  const sum=`${s.grade} · ${s.n}명 · ${s.time}분 · ${unit||s.topic}`;
+  const unitBox=unit?`<div class="s2lpunit"><b>&lt;단원명&gt;</b><div>${esc(unit)}</div>${s.topic&&s.topic!==unit?`<div class="small mut">${esc(s.topic)}</div>`:''}</div>`
+    :`<div class="s2lpunit"><b>&lt;단원명&gt;</b><div>${esc(s.topic||'')}</div></div>`;
   return `<details class="s2lpctx" ${openNow?'open':''}>
-    <summary><span class="s2lpctxk">교수·학습 환경 · 단원</span><span class="s2lpsum">${esc(sum)}</span></summary>
+    <summary><span class="s2lpctxk">&lt;교수·학습 환경&gt; · 단원</span><span class="s2lpsum">${esc(sum)}</span></summary>
     <div class="s2lpctxb">
       <dl class="s2meta">
         <div><dt>학년</dt><dd>${esc(s.grade)}</dd></div>
@@ -703,20 +842,21 @@ function lpCtxHTML(s, openNow){
         <div><dt>기자재</dt><dd>${esc(s.tools)}</dd></div>
       </dl>
       <p><b>학생 실태</b></p><ul>${(s.state||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ul>
-      <p><b>단원명 / 주제</b> ${esc(s.topic)}</p>
-      ${std?`<p><b>성취기준</b> ${esc(std)}</p>`:''}
-      <p><b>학습 목표</b></p><ol>${(s.goals||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ol>
+      <div class="s2lpunitrow">${unitBox}${sess}</div>
+      ${std?`<p><b>&lt;성취기준&gt;</b> ${esc(std)}</p>`:''}
+      <p><b>&lt;학습 목표&gt;</b></p><ol>${(s.goals||[]).map(g=>`<li>${esc(g)}</li>`).join('')}</ol>
     </div>
   </details>`;
 }
-function lpWriteHTML(st, val){
+function lpWriteHTML(st, val, boxHTML){
   const v=val||lpBlank();
   return `<div class="s2lpwrite" data-k="${st.k}">
     <div class="s2lpbadge">${esc(st.stage)} · ${esc(st.elem)} · ${st.min}분</div>
+    ${boxHTML||''}
     <div class="s2lpcols">
       <div>
         <label class="s2lab">교수·학습 활동</label>
-        <textarea class="s2ta s2lpact" data-k="${st.k}" style="min-height:${Math.max(160, st.lines*28)}px" placeholder="교사와 학생의 활동을 내용+행동으로 씁니다.">${esc(v.act||'')}</textarea>
+        <textarea class="s2ta s2lpact" data-k="${st.k}" style="min-height:${Math.max(220, st.lines*28)}px" placeholder="교사와 학생의 활동을 내용+행동으로 씁니다.">${esc(v.act||'')}</textarea>
       </div>
       <div>
         <label class="s2lab">자료 및 유의점</label>
@@ -730,32 +870,37 @@ function lpStepBody(s, state, st, steps){
   const nJ=(s.jaryo||[]).length;
   const showAll=!!state.showAllJ;
   const mats=showAll?null:st.mats;
-  const jhtml=showAll?jaryoHTML(s.jaryo): (st.mats.length?jaryoHTML(s.jaryo, st.mats):'<p class="small mut">이 작성 부분에 지정된 자료가 없습니다.</p>');
-  return `${lpCtxHTML(s, state.ctxOpen==null? (typeof window!=='undefined' && window.innerWidth>=760) : !!state.ctxOpen)}
+  const jhtml=showAll?jaryoSheetHTML(s.jaryo): (st.mats.length?jaryoSheetHTML(s.jaryo, st.mats):'<p class="small mut">이 작성 부분에 지정된 자료가 없습니다.</p>');
+  const box=lpStepBox(s, st);
+  const left=`${lpCtxHTML(s, lpCtxOpen(state))}
     <div class="s2lpcond">
       <div class="s2lpbadge">작성 부분 ${st.k}</div>
+      <p class="s2lpkicker">&lt;지도안 작성 조건&gt;</p>
       <p>${md(st.cond||'이 작성 부분의 조건을 확인하고 교수·학습 활동을 씁니다.')}</p>
       ${general.length?`<details class="s2lpgen"><summary>공통 조건</summary><ul>${general.map(x=>`<li>${md(x)}</li>`).join('')}</ul></details>`:''}
     </div>
     <div class="s2lpjhead">
-      <b>자료</b>
+      <b>&lt;자료&gt;</b>
       ${nJ?`<button type="button" class="sbtn" id="s2lpjall">${showAll?'이 부분 자료만 보기':`전체 자료 보기 (${nJ}개)`}</button>`:''}
     </div>
-    <div class="s2lpjbox" data-mats="${esc((mats||[]).join(','))}">${jhtml}</div>
-    ${lpWriteHTML(st, state.steps[st.k])}
+    <div class="s2lpjbox" data-mats="${esc((mats||[]).join(','))}">${jhtml}</div>`;
+  const right=`${lpWriteHTML(st, state.steps[st.k], box?lpBoxHTML(box, false):'')}
     <div class="s2lpnav">
       <button type="button" class="sbtn" id="s2lpprev" ${st.k<=1?'disabled':''}>← 이전 부분</button>
       ${st.k<steps.length
         ?`<button type="button" class="sbtn pri" id="s2lpnext">다음 부분 (${st.k+1}/${steps.length}) →</button>`
         :`<button type="button" class="sbtn pri" id="s2lpnext">작성 완료 · 전체 검토 및 예시답안 →</button>`}
     </div>`;
+  return `<div class="s2lpsplit"><div class="s2lpleft">${left}</div><div class="s2lpright">${right}</div></div>`;
 }
 function lpAllBody(s, state, steps){
+  const common=lpBoxNorm(lpLooksLikeBox(s.blank_box)?s.blank_box:null)||lpBoxNorm(lpLooksLikeBox(s.printed_box)?s.printed_box:null);
   return `${lpCtxHTML(s, true)}
     <div class="s2lpcond"><b>작성 조건</b>${condsHTML(s.conds)}</div>
+    ${common?lpBoxHTML(common, false):''}
     <div class="s2lpjhead"><b>자료지</b></div>
-    <div class="s2lpjbox">${jaryoHTML(s.jaryo)}</div>
-    ${steps.map(st=>lpWriteHTML(st, state.steps[st.k])).join('')}
+    <div class="s2lpjbox">${jaryoSheetHTML(s.jaryo)}</div>
+    ${steps.map(st=>lpWriteHTML(st, state.steps[st.k], lpStepBox(s,st)?lpBoxHTML(lpStepBox(s,st), false):'')).join('')}
     <div class="s2lpnav"><button type="button" class="sbtn pri" id="s2lprevall">작성 완료 · 전체 검토 및 예시답안 →</button></div>`;
 }
 function lpPhases(steps, tmode){
@@ -775,7 +920,8 @@ function lpRun(no){
   const steps=lpSteps(s);
   const state=lpLoad(s);
   if(state.cur==='review') return lpReview(s);
-  const o=open(`<button type="button" class="sbtn s2back">← 지도안 목록</button>
+  const o=open(`<div class="s2lphead">
+    <button type="button" class="sbtn s2back">← 지도안 목록</button>
     <div class="s2stage">${s.no}회 · 지도안 작성</div>
     <div class="s2lptools">
       <div class="seg s2lpview">
@@ -790,7 +936,9 @@ function lpRun(no){
     </div>
     <div class="s2tm"></div>
     <div class="s2lpsteps" id="s2lpsteps"></div>
+    </div>
     <div id="s2lpbody"></div>`, lpMenu);
+  lpWide(true);
   const persistFields=()=>{
     o.querySelectorAll('textarea.s2lpact').forEach(t=>{
       const k=+t.dataset.k; state.steps[k]=state.steps[k]||lpBlank(); state.steps[k].act=t.value;
@@ -859,30 +1007,42 @@ function lpRun(no){
 function lpMineTable(s, state){
   const steps=lpSteps(s);
   const byK={}; steps.forEach(st=>byK[st.k]=st);
-  const rows=(s.rows||[]).map(r=>{
-    const stage=r[0]||'', elem=r[1]||'';
-    if(typeof r[2]==='number'){
-      const st=byK[r[2]]||{k:r[2], stage, elem, min:''};
-      const v=state.steps[r[2]]||lpBlank();
-      const mine=`<div><b>교수·학습 활동</b><p>${md(v.act||'(비어 있음)')}</p></div>
+  const seenFixed=new Set();
+  const rowHTML=r=>{
+    const p=lpRowParts(r);
+    const stage=p.stage||'', elem=p.elem||'';
+    if(lpIsWriteK(p.k)){
+      const k=+p.k;
+      const st=byK[k]||{k, stage, elem, min:''};
+      const v=state.steps[k]||lpBlank();
+      const box=lpStepBox(s, Object.assign({}, st, p));
+      const mine=`${box?lpBoxHTML(box, true):''}<div><b>교수·학습 활동</b><p>${md(v.act||'(비어 있음)')}</p></div>
         <div><b>자료 및 유의점</b><p>${md(v.note||'(비어 있음)')}</p></div>`;
-      const ans=(s.ans||[])[r[2]-1];
-      const ex=ans?(Array.isArray(ans[1])?ans[1].map(p=>`<p>${md(p)}</p>`).join(''):`<p>${md(ans[1]||'')}</p>`):'';
+      const ans=(s.ans||[])[k-1];
+      const ex=ans?(Array.isArray(ans[1])?ans[1].map(x=>`<p>${md(x)}</p>`).join(''):`<p>${md(ans[1]||'')}</p>`):'';
       return `<tr>
         <td>${esc(stage)}<div class="small mut">${st.min?st.min+'분':''}</div></td>
-        <td>${esc(elem)}<div class="small mut">작성 부분 ${r[2]}</div></td>
+        <td>${esc(elem)}<div class="small mut">작성 부분 ${k}</div></td>
         <td>${mine}</td>
-        <td>${ex}${ans?noteBtn(ans[0]||('작성란 '+r[2]), Array.isArray(ans[1])?ans[1].join('\n'):String(ans[1]||'')):''}</td>
+        <td>${ex}${ans?noteBtn(ans[0]||('작성란 '+k), Array.isArray(ans[1])?ans[1].join('\n'):String(ans[1]||'')):''}</td>
       </tr>`;
     }
+    const printed=typeof p.k==='string'?p.k:(p.matsText||'');
+    seenFixed.add(stage+'|'+elem+'|'+printed);
+    const box=lpBoxNorm(p.blank_box||p.printed_box);
     return `<tr>
       <td>${esc(stage)}</td>
       <td>${esc(elem)}</td>
-      <td class="mut">${esc(typeof r[2]==='string'?r[2]:'')}</td>
+      <td class="mut">${box?lpBoxHTML(box, true):esc(printed)}</td>
       <td class="mut">안내 문구</td>
     </tr>`;
-  }).join('');
-  return `<div class="s2jwrap"><table class="s2lptable">
+  };
+  const rows=(s.rows||[]).map(rowHTML).join('')+lpFixedRows(s).filter(p=>{
+    const printed=typeof p.k==='string'?p.k:(p.matsText||p.elem||'');
+    return !seenFixed.has((p.stage||'')+'|'+(p.elem||'')+'|'+printed);
+  }).map(p=>rowHTML(p.raw||p)).join('');
+  const common=lpBoxNorm(lpLooksLikeBox(s.blank_box)?s.blank_box:null)||lpBoxNorm(lpLooksLikeBox(s.printed_box)?s.printed_box:null);
+  return `${common?lpBoxHTML(common, true):''}<div class="s2jwrap"><table class="s2lptable">
     <thead><tr><th>단계</th><th>학습 요소</th><th>내 작성 내용</th><th>예시답안</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
@@ -902,6 +1062,7 @@ function lpReview(s){
     ${noteBtn('내 지도안 · '+s.no+'회', full)}
     ${scoreHTML('lp',s.no,s.points)}
     <div class="s2tmbtns"><button type="button" class="sbtn" id="s2edit">다시 쓰기</button><button type="button" class="sbtn pri" id="s2list">목록</button></div>`, lpMenu);
+  lpWide(true);
   scoreBind(o,'lp',s.no,s.points);bindNotes(o);
   o.querySelector('#s2edit').onclick=()=>{
     const st=lpLoad(s); st.cur=1; lpSave(s, st); lpRun(s.no);
@@ -1207,6 +1368,6 @@ window.S2P={
 
 const _ovClose=window.ovClose;
 if(typeof _ovClose==='function'){
-  window.ovClose=function(){stopAll();document.onkeydown=null;wide(false);return _ovClose.apply(this,arguments)};
+  window.ovClose=function(){stopAll();document.onkeydown=null;wide(false);lpWide(false);return _ovClose.apply(this,arguments)};
 }
 })();
