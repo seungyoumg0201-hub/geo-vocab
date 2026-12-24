@@ -580,7 +580,7 @@ function lpMenu(onlyFix){
   const list=DATA.lesson_demo_mocks.filter(s=>!onlyFix||needsFix('lp',s.no));
   const o=open(`<button type="button" class="sbtn s2back">← 2차 메뉴</button>
     <h2>지도안 작성 실전 연습</h2>
-    <p class="small mut">작성 부분 1부터 차례로 이어 씁니다. 20분 빠른 분할 또는 60분 실전으로 연습할 수 있고, 초안은 이 기기에 자동 저장됩니다.</p>
+    <p class="small mut">작성 부분 1부터 차례로 이어 씁니다. 기본은 60분 실전이고, 단계당 15분 또는 빠른 연습(5분/단계)으로도 연습할 수 있으며, 초안은 이 기기에 자동 저장됩니다.</p>
     <div class="s2tmbtns"><button type="button" class="sbtn ${onlyFix?'pri':''}" id="s2fixonly">보완 필요 회차만 보기</button></div>
     <div class="s2list">${list.map(s=>`<button type="button" class="sbtn s2row" data-n="${s.no}">
       <b>${s.no}회</b> <span class="small">${esc(s.grade)} · ${esc(s.topic)}</span>
@@ -874,10 +874,10 @@ function lpBlank(){return {act:'', note:''}}
 function lpLoad(s){
   const raw=lsGet(KEY.lp(s.no), {});
   const steps=lpSteps(s);
-  const state={steps:{}, cur:1, view:'step', tmode:'fast', showAllJ:false, ctxOpen:null};
+  const state={steps:{}, cur:1, view:'step', tmode:'exam', showAllJ:false, ctxOpen:null};
   const src=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
   if(src.view==='all'||src.view==='step') state.view=src.view;
-  if(src.tmode==='fast'||src.tmode==='exam'||src.tmode==='free') state.tmode=src.tmode;
+  if(src.tmode==='fast'||src.tmode==='exam'||src.tmode==='free'||src.tmode==='step') state.tmode=src.tmode;
   if(src.cur==='review') state.cur='review';
   else if(+src.cur>=1) state.cur=+src.cur;
   const bag=src.steps&&typeof src.steps==='object'?src.steps:null;
@@ -1004,14 +1004,16 @@ function lpAllBody(s, state, steps){
     ${steps.map(st=>lpWriteHTML(st, state.steps[st.k], lpStepBox(s,st)?lpBoxHTML(lpStepBox(s,st), false):'')).join('')}
     <div class="s2lpnav"><button type="button" class="sbtn pri" id="s2lprevall">작성 완료 · 전체 검토 및 예시답안 →</button></div>`;
 }
+function lpStepTimer(tmode){return tmode==='fast'||tmode==='step'}
 function lpPhases(steps, tmode){
   if(tmode==='fast') return steps.map(st=>({name:lpStepLabel(st), sec:300}));
+  if(tmode==='step') return steps.map(st=>({name:lpStepLabel(st), sec:900}));
   return [{name:'지도안 작성', sec:3600}];
 }
 function lpMountTimer(box, s, state, steps){
   timerMount(box, lpPhases(steps, state.tmode));
   if(state.tmode==='free'){TM.free=true;TM.run=false;timerDraw()}
-  else if(state.tmode==='fast' && state.cur!=='review'){
+  else if(lpStepTimer(state.tmode) && state.cur!=='review'){
     const i=Math.max(0, Math.min(steps.length-1, (+state.cur||1)-1));
     timerJump(i);
   }
@@ -1030,9 +1032,10 @@ function lpRun(no){
         <button type="button" data-view="all" class="${state.view==='all'?'on':''}">전체 한 화면</button>
       </div>
       <div class="s2lppreset">
-        <button type="button" class="sbtn ${state.tmode==='fast'?'pri':''}" data-tm="fast">20분 빠른 분할</button>
         <button type="button" class="sbtn ${state.tmode==='exam'?'pri':''}" data-tm="exam">60분 실전</button>
-        <button type="button" class="sbtn ${state.tmode==='free'?'pri':''}" data-tm="free">시간 제한 끄기</button>
+        <button type="button" class="sbtn ${state.tmode==='step'?'pri':''}" data-tm="step">단계당 15분</button>
+        <button type="button" class="sbtn ${state.tmode==='fast'?'pri':''}" data-tm="fast">빠른 연습(5분/단계)</button>
+        <button type="button" class="sbtn ${state.tmode==='free'?'pri':''}" data-tm="free">타이머 끄기</button>
       </div>
     </div>
     <div class="s2tm"></div>
@@ -1061,7 +1064,7 @@ function lpRun(no){
       persistFields();
       if(b.dataset.go==='review'){state.cur='review';lpSave(s,state);lpReview(s);return}
       state.cur=+b.dataset.go; state.view='step'; lpSave(s,state); draw();
-      if(state.tmode==='fast') timerJump(state.cur-1);
+      if(lpStepTimer(state.tmode)) timerJump(state.cur-1);
     });
   };
   const bindBody=()=>{
@@ -1071,13 +1074,13 @@ function lpRun(no){
     const all=o.querySelector('#s2lpjall');
     if(all) all.onclick=()=>{persistFields();state.showAllJ=!state.showAllJ;draw()};
     const prev=o.querySelector('#s2lpprev');
-    if(prev) prev.onclick=()=>{persistFields();state.cur=Math.max(1,(+state.cur||1)-1);lpSave(s,state);draw();if(state.tmode==='fast')timerJump(state.cur-1)};
+    if(prev) prev.onclick=()=>{persistFields();state.cur=Math.max(1,(+state.cur||1)-1);lpSave(s,state);draw();if(lpStepTimer(state.tmode))timerJump(state.cur-1)};
     const next=o.querySelector('#s2lpnext');
     if(next) next.onclick=()=>{
       persistFields();
       if((+state.cur||1)>=steps.length){state.cur='review';lpSave(s,state);lpReview(s);return}
       state.cur=(+state.cur||1)+1; lpSave(s,state); draw();
-      if(state.tmode==='fast') timerJump(state.cur-1);
+      if(lpStepTimer(state.tmode)) timerJump(state.cur-1);
     };
     const rev=o.querySelector('#s2lprevall');
     if(rev) rev.onclick=()=>{persistFields();state.cur='review';lpSave(s,state);lpReview(s)};
