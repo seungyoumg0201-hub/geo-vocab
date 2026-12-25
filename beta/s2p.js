@@ -498,7 +498,7 @@ function demoMenu(onlyFix){
   const list=DATA.lesson_demo_mocks.filter(s=>!onlyFix||needsFix('demo',s.no));
   const o=open(`<button type="button" class="sbtn s2back">← 2차 메뉴</button>
     <h2>수업실연 실전 연습</h2>
-    <p class="small mut">구상 20분 뒤 실연 20분. 문제지와 자료지를 보고 판서·발문을 준비합니다.</p>
+    <p class="small mut">구상 20분 뒤 실연 20분. 이 회차에 작성한 지도안을 보면서 판서·발문을 준비합니다.</p>
     <div class="s2tmbtns"><button type="button" class="sbtn ${onlyFix?'pri':''}" id="s2fixonly">보완 필요 회차만 보기</button></div>
     <div class="s2list">${list.map(s=>`<button type="button" class="sbtn s2row" data-n="${s.no}">
       <b>${s.no}회</b> <span class="small">${esc(s.grade)} · ${esc(s.topic)}</span>
@@ -545,38 +545,185 @@ function mapFor(code){
     <p class="small mut">약도는 윤곽과 기준선만 먼저 그리고, 그리면서 발문합니다.</p>
   </details>`;
 }
+function lpRawSteps(raw){
+  raw=raw&&typeof raw==='object'?raw:{};
+  if(Array.isArray(raw.steps)) return raw.steps;
+  const bag=raw.steps&&typeof raw.steps==='object'?raw.steps:{};
+  return Object.keys(bag).map(k=>+k).filter(k=>k>=1).sort((a,b)=>a-b).map(k=>{
+    const v=bag[k]||bag[String(k)]||{};
+    if(typeof v==='string') return {k, stage:'', elem:'', text:v, notes:''};
+    return {k, stage:v.stage||'', elem:v.elem||'', text:String(v.act||v.text||''), notes:String(v.note||v.notes||'')};
+  });
+}
+function lpRawHasText(raw){
+  return lpRawSteps(raw).some(st=>String(st.text||'').trim()||String(st.notes||'').trim());
+}
+function lpCloudHasText(rec){
+  if(!rec||typeof rec!=='object') return false;
+  if(Array.isArray(rec.steps)) return rec.steps.some(st=>String(st&&(st.text||st.act)||'').trim()||String(st&&(st.notes||st.note)||'').trim());
+  return lpRawHasText(rec);
+}
+function lpApplyCloudRec(s, rec){
+  const raw=lsGet(KEY.lp(s.no), {});
+  const src=raw&&typeof raw==='object'&&!Array.isArray(raw)?raw:{};
+  const byK={};
+  const incoming=Array.isArray(rec.steps)?rec.steps:lpRawSteps(rec);
+  incoming.forEach(st=>{if(st&&+st.k>=1) byK[+st.k]=st});
+  const steps={};
+  lpSteps(s).forEach(st=>{
+    const hit=byK[st.k]||{};
+    steps[st.k]={
+      act:String(hit.text||hit.act||''),
+      note:String(hit.notes||hit.note||''),
+      stage:st.stage||hit.stage||'',
+      elem:st.elem||hit.elem||''
+    };
+  });
+  const out=Object.assign({}, src, {
+    steps,
+    topic:rec.topic||src.topic||'',
+    unit:rec.unit||src.unit||'',
+    day:rec.day||src.day||kstToday(),
+    updatedAt:+rec.updatedAt||Date.now()
+  });
+  lsSet(KEY.lp(s.no), out);
+}
+function demoMineHTML(s){
+  const raw=lsGet(KEY.lp(s.no), {});
+  const state=lpLoad(s);
+  const steps=lpSteps(s);
+  const has=lpRawHasText(raw)||steps.some(st=>lpHasDraft(state, st.k));
+  if(!has){
+    return `<div class="s2demoempty">
+      <h3>내가 작성한 지도안</h3>
+      <p>이 회차에 작성된 지도안이 아직 없습니다.</p>
+      <button type="button" class="sbtn pri" id="s2lpfirst">이 회차 지도안 먼저 작성하기</button>
+    </div>`;
+  }
+  const parts=steps.map(st=>{
+    const v=state.steps[st.k]||lpBlank();
+    const stage=st.stage||'';
+    const elem=st.elem||'';
+    return `<article class="s2demopart">
+      <div class="s2lpbadge">&lt;응시자 작성 부분 ${st.k}&gt;</div>
+      <div class="s2demometa">${esc(stage)}${stage&&elem?' · ':''}${esc(elem)}</div>
+      <div class="s2democols">
+        <div><b>교수·학습 활동</b><p>${md(v.act||'(비어 있음)')}</p></div>
+        <div><b>자료 및 유의점</b><p>${md(v.note||'(비어 있음)')}</p></div>
+      </div>
+    </article>`;
+  }).join('');
+  return `<div class="s2demomineh">
+      <h3>내가 작성한 지도안</h3>
+      <button type="button" class="sbtn" id="s2lpedit">지도안 수정</button>
+    </div>
+    <div class="s2demoparts">${parts}</div>`;
+}
+function demoBindMine(s, o, persist){
+  const first=o.querySelector('#s2lpfirst');
+  if(first) first.onclick=()=>{try{persist&&persist()}catch(e){} lpRun(s.no)};
+  const edit=o.querySelector('#s2lpedit');
+  if(edit) edit.onclick=()=>{try{persist&&persist()}catch(e){} lpRun(s.no)};
+}
+function demoPaintMine(s, o, persist){
+  const box=o.querySelector('#s2demomine');
+  if(!box) return;
+  box.innerHTML=demoMineHTML(s);
+  demoBindMine(s, o, persist);
+}
+function demoApplyTab(o, tab){
+  const desk=window.innerWidth>=1024;
+  o.querySelectorAll('[data-dtab]').forEach(b=>b.classList.toggle('on', b.dataset.dtab===tab));
+  const mine=o.querySelector('#s2demomine');
+  const exam=o.querySelector('#s2demoexam');
+  if(desk){
+    if(mine) mine.hidden=false;
+    if(exam){exam.hidden=false; if(tab==='exam') exam.open=true}
+  }else{
+    if(mine) mine.hidden=tab!=='mine';
+    if(exam){exam.hidden=tab!=='exam'; exam.open=true}
+  }
+}
+function demoBindTabs(o){
+  o.querySelectorAll('[data-dtab]').forEach(b=>b.onclick=()=>demoApplyTab(o, b.dataset.dtab));
+  demoApplyTab(o, 'mine');
+  if(!o._s2demoResize){
+    o._s2demoResize=true;
+    window.addEventListener('resize', ()=>{
+      if(!document.body.contains(o)) return;
+      const on=o.querySelector('[data-dtab].on');
+      demoApplyTab(o, on?on.dataset.dtab:'mine');
+    });
+  }
+}
+async function demoHydrateLp(s, o, persist){
+  const local=lsGet(KEY.lp(s.no), {});
+  const localEmpty=!lpRawHasText(local);
+  const localAt=+((local&&local.updatedAt)||0);
+  if(typeof window.gvFetchLatestS2pLp!=='function') return;
+  let rec=null;
+  try{rec=await window.gvFetchLatestS2pLp(s.no)}catch(e){rec=null}
+  if(!rec && localStorage.getItem('gv_fb')==='1'){
+    await new Promise(r=>setTimeout(r,700));
+    try{rec=await window.gvFetchLatestS2pLp(s.no)}catch(e){rec=null}
+  }
+  if(!rec||!lpCloudHasText(rec)) return;
+  const cloudAt=+rec.updatedAt||0;
+  if(!(localEmpty || cloudAt>localAt)) return;
+  if(!document.body.contains(o) || !o.querySelector('#s2demomine')) return;
+  lpApplyCloudRec(s, rec);
+  demoPaintMine(s, o, persist);
+}
 function demoRun(no){
   const s=DATA.lesson_demo_mocks.find(x=>x.no===no);if(!s)return demoMenu();
   const saved=lsGet(KEY.demo(s.no),{board:'',say:''});
   const o=open(`<button type="button" class="sbtn s2back">← 실연 목록</button>
-    <div class="s2stage" id="s2dst">1단계 · 구상</div>
-    <div class="s2tm"></div>
-    ${lessonHead(s,'demo')}
-    ${mapFor(s.code)}
-    <label class="s2lab">판서 계획</label>
-    <textarea id="s2board" class="s2ta" placeholder="상단 단원명, 학습목표, 본문, 모둠 활동">${esc(saved.board||'')}</textarea>
-    ${voiceHTML('demo')}
-    <label class="s2lab">실연 말하기 연습</label>
-    <textarea id="s2say" class="s2ta" placeholder="도입 인사부터 이상입니다까지 말해 보거나 적습니다.">${esc(saved.say||'')}</textarea>
-    <div class="s2aids">
-      <button type="button" class="sbtn" data-a="balmun">핵심 발문 보기</button>
-      <button type="button" class="sbtn" data-a="pan">판서 계획 보기</button>
-      <button type="button" class="sbtn" data-a="dnote">순회지도·유의점 보기</button>
-      <button type="button" class="sbtn" data-a="ans">예시 답안 보기</button>
-    </div>
-    <div id="s2aidbox"></div>
-    ${scoreHTML('demo',s.no,s.points)}
-    <div class="s2tmbtns"><button type="button" class="sbtn pri" id="s2fin">실연 마치기</button></div>`, demoMenu);
+    <div class="s2stage" id="s2dst">${s.no}회 · 1단계 · 구상</div>
+    <div class="s2demosplit">
+      <div class="s2demoleft">
+        <div class="seg s2demotabs">
+          <button type="button" data-dtab="mine" class="on">내 지도안</button>
+          <button type="button" data-dtab="exam">문제·자료</button>
+        </div>
+        <section id="s2demomine" class="s2demomine">${demoMineHTML(s)}</section>
+        <details class="s2demoexam" id="s2demoexam" open>
+          <summary>문제·자료·조건</summary>
+          ${lessonHead(s,'demo')}
+          ${mapFor(s.code)}
+        </details>
+      </div>
+      <div class="s2demoright">
+        <div class="s2tm"></div>
+        <label class="s2lab">구상 메모 / 판서·발문 계획</label>
+        <textarea id="s2board" class="s2ta" placeholder="상단 단원명, 학습목표, 본문, 모둠 활동, 핵심 발문">${esc(saved.board||'')}</textarea>
+        ${voiceHTML('demo')}
+        <label class="s2lab">실연 말하기 연습</label>
+        <textarea id="s2say" class="s2ta" placeholder="도입 인사부터 이상입니다까지 말해 보거나 적습니다.">${esc(saved.say||'')}</textarea>
+        <div class="s2aids">
+          <button type="button" class="sbtn" data-a="balmun">핵심 발문 보기</button>
+          <button type="button" class="sbtn" data-a="pan">판서 계획 보기</button>
+          <button type="button" class="sbtn" data-a="dnote">순회지도·유의점 보기</button>
+          <button type="button" class="sbtn" data-a="ans">예시 답안 보기</button>
+        </div>
+        <div id="s2aidbox"></div>
+        ${scoreHTML('demo',s.no,s.points)}
+        <div class="s2tmbtns"><button type="button" class="sbtn pri" id="s2fin">실연 마치기</button></div>
+      </div>
+    </div>`, demoMenu);
+  lpWide(true);
   const persist=()=>lsSet(KEY.demo(s.no),{board:o.querySelector('#s2board').value,say:o.querySelector('#s2say').value});
   o.querySelector('#s2board').oninput=persist;o.querySelector('#s2say').oninput=persist;
   voiceBind(o,o.querySelector('#s2say'));
+  demoBindMine(s, o, persist);
+  demoBindTabs(o);
+  demoHydrateLp(s, o, persist);
   const box=o.querySelector('#s2aidbox');
   o.querySelector('[data-a=balmun]').onclick=()=>{box.innerHTML=`<div class="s2aid"><b>핵심 발문</b><ol>${(s.balmun||[]).map(x=>`<li>${esc(x)}</li>`).join('')}</ol></div>`};
   o.querySelector('[data-a=pan]').onclick=()=>{box.innerHTML=`<div class="s2aid"><b>판서 계획</b><pre class="s2pre">${esc(s.pan||'')}</pre>${noteBtn('판서',s.pan||'')}</div>`;bindNotes(box)};
   o.querySelector('[data-a=dnote]').onclick=()=>{box.innerHTML=`<div class="s2aid"><b>순회지도·실연 유의점</b><ul>${(s.dnote||[]).map(x=>`<li>${md(x)}</li>`).join('')}</ul></div>`};
   o.querySelector('[data-a=ans]').onclick=()=>{box.innerHTML=`<div class="s2aid"><b>예시 답안</b>${ansHTML(s.ans)}</div>`;bindNotes(box)};
   timerMount(o.querySelector('.s2tm'),[{name:'구상',sec:1200},{name:'실연',sec:1200}],i=>{
-    const st=o.querySelector('#s2dst');if(st)st.textContent=i===0?'1단계 · 구상':i===1?'2단계 · 실연':'실연 종료';
+    const st=o.querySelector('#s2dst');if(st)st.textContent=i===0?`${s.no}회 · 1단계 · 구상`:i===1?`${s.no}회 · 2단계 · 실연`:`${s.no}회 · 실연 종료`;
     if(i===1)toast('실연을 시작합니다. 관리번호를 말한 뒤 수업을 진행하세요.');
   });
   scoreBind(o,'demo',s.no,s.points);
@@ -894,7 +1041,7 @@ function lpLoad(s){
   steps.forEach(st=>{
     const hit=bag?(bag[st.k]||bag[String(st.k)]):null;
     if(hit&&typeof hit==='object'){
-      state.steps[st.k]={act:String(hit.act||''), note:String(hit.note||'')};
+      state.steps[st.k]={act:String(hit.act||hit.text||''), note:String(hit.note||hit.notes||'')};
     }else if(typeof hit==='string'){
       state.steps[st.k]={act:hit, note:''};
     }else{
@@ -992,7 +1139,7 @@ function lpSave(s, state){
   const byStage={};
   steps.forEach(st=>{
     const v=state.steps[st.k]||lpBlank();
-    out.steps[st.k]={act:v.act||'', note:v.note||''};
+    out.steps[st.k]={act:v.act||'', note:v.note||'', stage:st.stage||'', elem:st.elem||''};
     const chunk=[v.act, v.note?('자료 및 유의점: '+v.note):''].filter(Boolean).join('\n');
     if(chunk) byStage[st.stage]=(byStage[st.stage]?byStage[st.stage]+'\n\n':'')+chunk;
   });
@@ -1152,13 +1299,16 @@ function lpRun(no){
       const on=state.view==='step' && +state.cur===st.k;
       const ck=lpHasDraft(state, st.k)?'✓ ':'';
       return `<button type="button" class="sbtn ${on?'pri':''}" data-go="${st.k}">${ck}${esc(lpStepLabel(st))}</button>`;
-    }).join('')+`<button type="button" class="sbtn" data-go="review">전체 검토</button>`;
+    }).join('')+`<button type="button" class="sbtn" data-go="review">전체 검토</button>`
+      +`<button type="button" class="sbtn pri" id="s2godemo">내 지도안 보며 실연 구상하기 →</button>`;
     bar.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{
       persistFields();
       if(b.dataset.go==='review'){state.cur='review';lpSave(s,state);lpFlushSync();lpReview(s);return}
       state.cur=+b.dataset.go; state.view='step'; lpSave(s,state); draw();
       if(lpStepTimer(state.tmode)) timerJump(state.cur-1);
     });
+    const goDemo=bar.querySelector('#s2godemo');
+    if(goDemo) goDemo.onclick=()=>{persistFields();lpFlushSync();demoRun(s.no)};
   };
   const bindBody=()=>{
     o.querySelectorAll('textarea.s2lpact, textarea.s2lpnote').forEach(t=>t.oninput=()=>{persistFields();drawSteps()});
@@ -1301,12 +1451,13 @@ function lpReview(s){
     ${lpMineTable(s, state)}
     ${noteBtn('내 지도안 · '+s.no+'회', full)}
     ${scoreHTML('lp',s.no,s.points)}
-    <div class="s2tmbtns"><button type="button" class="sbtn" id="s2edit">다시 쓰기</button><button type="button" class="sbtn pri" id="s2list">목록</button></div>`, lpMenu);
+    <div class="s2tmbtns"><button type="button" class="sbtn" id="s2edit">다시 쓰기</button><button type="button" class="sbtn pri" id="s2godemo">내 지도안 보며 실연 구상하기 →</button><button type="button" class="sbtn" id="s2list">목록</button></div>`, lpMenu);
   lpWide(true);
   scoreBind(o,'lp',s.no,s.points);bindNotes(o);
   o.querySelector('#s2edit').onclick=()=>{
     const st=lpLoad(s); st.cur=1; lpSave(s, st); lpRun(s.no);
   };
+  o.querySelector('#s2godemo').onclick=()=>{lpFlushSync();demoRun(s.no)};
   o.querySelector('#s2list').onclick=()=>lpMenu();
 }
 

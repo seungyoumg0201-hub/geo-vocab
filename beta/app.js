@@ -371,6 +371,26 @@ window.gvPushS2pLp=async function(mockNo,payload){
   return true;
  }catch(e){try{alog('s2p lp err '+(e.code||e.message))}catch(_){}return false}
 };
+window.gvFetchLatestS2pLp=async function(mockNo){
+ try{
+  mockNo=+mockNo||0;if(!mockNo)return null;
+  if(!(fb&&CL&&CL.user&&fb.rt&&fb.D)){
+   try{if(localStorage.getItem('gv_fb')==='1'&&typeof cloudLoad==='function')await cloudLoad()}catch(_){}
+  }
+  if(!(fb&&CL&&CL.user&&fb.rt&&fb.D))return null;
+  const snap=await fb.D.get(fb.D.ref(fb.rt,'beta/review/'+CL.user.uid+'/s2p_lp'));
+  const tree=snap&&snap.val?snap.val()||{}:{};
+  let best=null;
+  Object.keys(tree||{}).forEach(day=>{
+   const bag=tree[day];if(!bag||typeof bag!=='object')return;
+   const rec=bag[mockNo]||bag[String(mockNo)];
+   if(!rec||typeof rec!=='object')return;
+   const at=+rec.updatedAt||0;
+   if(!best||at>(+best.updatedAt||0))best=Object.assign({day:rec.day||day},rec);
+  });
+  return best;
+ }catch(e){try{alog('s2p lp fetch err '+(e.code||e.message))}catch(_){}return null}
+};
 async function gvS2pLpBackfill(){
  if(!(fb&&CL&&CL.user&&fb.rt&&fb.D))return;
  const day=gvKstDay(),keys=[];
