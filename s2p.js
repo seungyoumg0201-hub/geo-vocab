@@ -27,6 +27,15 @@ const KEY={
   memo:n=>'gv_s2p_ivmemo_'+n, ivans:n=>'gv_s2p_ivans_'+n,
   demo:n=>'gv_s2p_demo_'+n, lp:n=>'gv_s2p_lp_'+n
 };
+function kstToday(){return new Date(Date.now()+9*3600*1000).toISOString().slice(0,10)}
+function lpLoggedIn(){return !!(window.CL&&CL.user)}
+function lpOpenLogin(){
+  try{
+    if(typeof window.login==='function'){window.login();return}
+    if(typeof login==='function'){login();return}
+    if(typeof window.go==='function') window.go('data');
+  }catch(e){}
+}
 const done=()=>lsGet(KEY.done,{iv:[],demo:[],lp:[]});
 const scores=()=>lsGet(KEY.score,{});
 const notes=()=>lsGet(KEY.notes,[]);
@@ -900,6 +909,83 @@ function lpLoad(s){
   }
   return state;
 }
+function lpPayload(s, state){
+  const list=lpSteps(s);
+  const steps=list.map(st=>{
+    const v=state.steps[st.k]||lpBlank();
+    return {k:st.k, stage:st.stage||'', elem:st.elem||'', text:v.act||'', notes:v.note||''};
+  });
+  const rawText=list.map(st=>{
+    const v=state.steps[st.k]||lpBlank();
+    return `[작성 부분 ${st.k} · ${st.stage} · ${st.elem}]\n${v.act||''}${v.note?'\n자료 및 유의점: '+v.note:''}`;
+  }).join('\n\n');
+  const cs=lpCondSheet(s);
+  return {mockNo:s.no, topic:(cs&&cs.topic)||s.topic||'', unit:lpUnitText(s)||'', steps, rawText};
+}
+function lpPayloadFromStore(mockNo, raw){
+  const s=DATA&&DATA.lesson_demo_mocks?DATA.lesson_demo_mocks.find(x=>x.no===+mockNo):null;
+  if(s){
+    const state=lpLoad(s);
+    return lpPayload(s, state);
+  }
+  raw=raw&&typeof raw==='object'?raw:{};
+  const bag=raw.steps&&typeof raw.steps==='object'?raw.steps:{};
+  const steps=Object.keys(bag).map(k=>+k).filter(k=>k>=1).sort((a,b)=>a-b).map(k=>{
+    const v=bag[k]||bag[String(k)]||{};
+    const text=typeof v==='string'?v:String((v&&(v.act||v.text))||'');
+    const notes=v&&typeof v==='object'?String(v.note||v.notes||''):'';
+    return {k, stage:v&&v.stage||'', elem:v&&v.elem||'', text, notes};
+  });
+  const rawText=steps.map(st=>{
+    const chunk=[st.text, st.notes?('자료 및 유의점: '+st.notes):''].filter(Boolean).join('\n');
+    return chunk?`[작성 부분 ${st.k}${st.stage?' · '+st.stage:''}${st.elem?' · '+st.elem:''}]\n${chunk}`:'';
+  }).filter(Boolean).join('\n\n');
+  return {mockNo:+mockNo||0, topic:raw.topic||'', unit:raw.unit||'', steps, rawText};
+}
+window.gvS2pLpPayloadFromStore=lpPayloadFromStore;
+let lpSyncTimer=null, lpSyncJob=null, lpSyncState='idle', lpLivePersist=null, lpVisBound=false;
+function lpBindVis(){
+  if(lpVisBound) return;
+  lpVisBound=true;
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden) return;
+    try{if(typeof lpLivePersist==='function') lpLivePersist()}catch(e){}
+    try{lpFlushSync()}catch(e){}
+  });
+}
+function lpSyncBadgeText(){
+  if(!lpLoggedIn()) return '로그인하면 자정 자동 첨삭 연동';
+  if(lpSyncState==='saving') return '☁️ 저장 중…';
+  return '☁️ 자정 첨삭 자동 저장됨';
+}
+function lpSyncPaint(){
+  const el=document.getElementById('s2lpsync');
+  if(!el) return;
+  el.textContent=lpSyncBadgeText();
+  el.classList.toggle('need', !lpLoggedIn());
+  el.onclick=()=>{if(!lpLoggedIn()) lpOpenLogin()};
+}
+function lpQueueSync(s, state, flush){
+  lpSyncJob={s, state};
+  clearTimeout(lpSyncTimer);
+  if(flush){lpFlushSync();return}
+  lpSyncTimer=setTimeout(lpFlushSync, 3000);
+}
+async function lpFlushSync(){
+  clearTimeout(lpSyncTimer); lpSyncTimer=null;
+  const job=lpSyncJob; if(!job) return;
+  lpSyncJob=null;
+  const payload=lpPayload(job.s, job.state);
+  const empty=!(payload.steps||[]).some(st=>String(st.text||'').trim()||String(st.notes||'').trim());
+  if(empty){lpSyncState='idle';lpSyncPaint();return}
+  if(!lpLoggedIn()){lpSyncState='needlogin';lpSyncPaint();return}
+  lpSyncState='saving'; lpSyncPaint();
+  try{
+    if(typeof window.gvPushS2pLp==='function') await window.gvPushS2pLp(job.s.no, payload);
+    lpSyncState='ok';
+  }catch(e){lpSyncState='ok'}
+  lpSyncPaint();
+}
 function lpSave(s, state){
   const steps=lpSteps(s);
   const out={steps:{}, cur:state.cur, view:state.view, tmode:state.tmode};
@@ -911,7 +997,13 @@ function lpSave(s, state){
     if(chunk) byStage[st.stage]=(byStage[st.stage]?byStage[st.stage]+'\n\n':'')+chunk;
   });
   Object.assign(out, byStage);
+  const cs=lpCondSheet(s);
+  out.topic=(cs&&cs.topic)||s.topic||'';
+  out.unit=lpUnitText(s)||'';
+  out.day=kstToday();
+  out.updatedAt=Date.now();
   lsSet(KEY.lp(s.no), out);
+  lpQueueSync(s, state, false);
 }
 function lpHasDraft(state, k){
   const v=state.steps[k]||{};
@@ -1026,6 +1118,7 @@ function lpRun(no){
   const o=open(`<div class="s2lphead">
     <button type="button" class="sbtn s2back">← 지도안 목록</button>
     <div class="s2stage">${s.no}회 · 지도안 작성</div>
+    <button type="button" class="s2lpsync" id="s2lpsync"></button>
     <div class="s2lptools">
       <div class="seg s2lpview">
         <button type="button" data-view="step" class="${state.view==='step'?'on':''}">단계별 풀기</button>
@@ -1062,7 +1155,7 @@ function lpRun(no){
     }).join('')+`<button type="button" class="sbtn" data-go="review">전체 검토</button>`;
     bar.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{
       persistFields();
-      if(b.dataset.go==='review'){state.cur='review';lpSave(s,state);lpReview(s);return}
+      if(b.dataset.go==='review'){state.cur='review';lpSave(s,state);lpFlushSync();lpReview(s);return}
       state.cur=+b.dataset.go; state.view='step'; lpSave(s,state); draw();
       if(lpStepTimer(state.tmode)) timerJump(state.cur-1);
     });
@@ -1078,12 +1171,12 @@ function lpRun(no){
     const next=o.querySelector('#s2lpnext');
     if(next) next.onclick=()=>{
       persistFields();
-      if((+state.cur||1)>=steps.length){state.cur='review';lpSave(s,state);lpReview(s);return}
-      state.cur=(+state.cur||1)+1; lpSave(s,state); draw();
+      if((+state.cur||1)>=steps.length){state.cur='review';lpSave(s,state);lpFlushSync();lpReview(s);return}
+      state.cur=(+state.cur||1)+1; lpSave(s,state); lpFlushSync(); draw();
       if(lpStepTimer(state.tmode)) timerJump(state.cur-1);
     };
     const rev=o.querySelector('#s2lprevall');
-    if(rev) rev.onclick=()=>{persistFields();state.cur='review';lpSave(s,state);lpReview(s)};
+    if(rev) rev.onclick=()=>{persistFields();state.cur='review';lpSave(s,state);lpFlushSync();lpReview(s)};
   };
   const draw=()=>{
     persistFields();
@@ -1106,6 +1199,9 @@ function lpRun(no){
     o.querySelectorAll('[data-tm]').forEach(x=>x.classList.toggle('pri', x.dataset.tm===state.tmode));
   });
   lpMountTimer(o.querySelector('.s2tm'), s, state, steps);
+  lpLivePersist=persistFields;
+  lpBindVis();
+  lpSyncPaint();
   draw();
 }
 function lpKeyPart(s, part){
@@ -1193,7 +1289,7 @@ function lpMineTable(s, state){
 }
 function lpReview(s){
   const state=lpLoad(s);
-  state.cur='review'; lpSave(s, state);
+  state.cur='review'; lpSave(s, state); lpFlushSync();
   const full=lpSteps(s).map(st=>{
     const v=state.steps[st.k]||lpBlank();
     return `[작성 부분 ${st.k} · ${st.stage} · ${st.elem}]\n${v.act||''}${v.note?'\n자료 및 유의점: '+v.note:''}`;
