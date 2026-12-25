@@ -347,11 +347,47 @@ function wkStart(d=today()){return d-((d+3)%7)}
 function metrics(){let reviews=0,wk=0;const w0=wkStart();for(const d in hist){const h=hist[d],v=(h.rev||0)+(h.n||0);reviews+=v;if(+d>=w0)wk+=v}
  let c=0,n=0;for(const k in acc){c+=acc[k].c||0;n+=acc[k].n||0}return {reviews:Math.min(reviews,9999999),wk:Math.min(wk,999999),wkId:w0,acc:n?Math.round(c/n*1000)/10:0,answered:Math.min(n,9999999),streak:Math.min(streak(),10000)}}
 // sync
+function gvKstDay(){return new Date(Date.now()+9*3600*1000).toISOString().slice(0,10)}
+function gvS2pLpEmpty(steps){return !(steps||[]).some(st=>String(st&&st.text||'').trim()||String(st&&st.notes||'').trim())}
+function gvS2pLpFromStore(mockNo,o){
+ o=o&&typeof o=='object'?o:{};
+ const bag=o.steps&&typeof o.steps=='object'?o.steps:{};
+ const ks=Object.keys(bag).map(k=>+k).filter(k=>k>=1).sort((a,b)=>a-b);
+ const steps=ks.map(k=>{const v=bag[k]||bag[String(k)]||{};const text=typeof v=='string'?v:String((v&& (v.act||v.text))||'');const notes=v&&typeof v=='object'?String(v.note||v.notes||''):'';return {k,stage:v&&v.stage||'',elem:v&&v.elem||'',text,notes}});
+ const rawText=steps.map(st=>{const chunk=[st.text,st.notes?('자료 및 유의점: '+st.notes):''].filter(Boolean).join('\n');return chunk?('[작성 부분 '+st.k+(st.stage?' · '+st.stage:'')+(st.elem?' · '+st.elem:'')+']\n'+chunk):''}).filter(Boolean).join('\n\n');
+ return {mockNo:+mockNo||0,topic:o.topic||'',unit:o.unit||'',steps,rawText};
+}
+window.gvPushS2pLp=async function(mockNo,payload){
+ try{
+  if(!(fb&&CL&&CL.user&&fb.rt&&fb.D))return false;
+  payload=payload||{};
+  let steps=Array.isArray(payload.steps)?payload.steps:[];
+  if(!steps.length){const rebuilt=gvS2pLpFromStore(mockNo,payload);steps=rebuilt.steps;if(!payload.rawText)payload=Object.assign({},payload,{rawText:rebuilt.rawText,topic:payload.topic||rebuilt.topic,unit:payload.unit||rebuilt.unit})}
+  if(gvS2pLpEmpty(steps))return false;
+  const day=gvKstDay();
+  const rec={mockNo:+mockNo||+payload.mockNo||0,day,updatedAt:Date.now(),topic:String(payload.topic||''),unit:String(payload.unit||''),steps:steps.map(st=>({k:st.k,stage:String(st.stage||''),elem:String(st.elem||''),text:String(st.text||''),notes:String(st.notes||'')})),rawText:String(payload.rawText||'')};
+  await fb.D.set(fb.D.ref(fb.rt,'review/'+CL.user.uid+'/s2p_lp/'+day+'/'+rec.mockNo),rec);
+  try{alog('s2p lp up '+rec.mockNo)}catch(_){}
+  return true;
+ }catch(e){try{alog('s2p lp err '+(e.code||e.message))}catch(_){}return false}
+};
+async function gvS2pLpBackfill(){
+ if(!(fb&&CL&&CL.user&&fb.rt&&fb.D))return;
+ const day=gvKstDay(),keys=[];
+ try{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&/^gv_s2p_lp_\d+$/.test(k))keys.push(k)}}catch(e){return}
+ for(const k of keys){
+  let o=null;try{o=JSON.parse(localStorage.getItem(k))}catch(e){continue}
+  if(!o||o.day!==day)continue;
+  const mockNo=+k.slice(10);
+  const payload=typeof window.gvS2pLpPayloadFromStore==='function'?window.gvS2pLpPayloadFromStore(mockNo,o):gvS2pLpFromStore(mockNo,o);
+  try{await window.gvPushS2pLp(mockNo,payload)}catch(e){}
+ }
+}
 async function onLogin(u){const {F}=fb;CL.syncMsg='동기화 중…';cloudUI();try{const ref=F.doc(fb.db,'users',u.uid);const snap=await F.getDoc(ref);
   if(snap.exists()){const d=snap.data();if(d.p){try{mergeIn(JSON.parse(d.p))}catch(e){}}CL._rn=d.nick||''}
   {const dn=(u.displayName||'').trim(),em=(u.email||'').split('@')[0],nm=new Set([dn,dn.replace(/\s+/g,''),...dn.split(/\s+/),em].map(cleanNick).filter(Boolean));if(!S.nickCustom&&S.nick&&nm.has(cleanNick(S.nick))){S.nick=''}const rn=cleanNick(CL._rn);if(!S.nick&&rn&&!nm.has(rn))S.nick=rn}
   if(!S.nick){S.nick=randNick();save();CL._nickFix=1}
-  await cloudPush(true);presenceOn();CL.syncMsg='✅ 동기화됨';try{render()}catch(e){}}catch(e){CL.syncMsg='⚠️ 동기화 실패: '+(e.code||e.message);console.warn(e);alog('sync err '+(e.code||e.message));toast('로그인됨 · 동기화 실패 ['+(e.code||e.message)+'] '+(e.code=='permission-denied'?'Firestore 보안 규칙 배포 필요':''),null,null,9000)}cloudUI()}
+  await cloudPush(true);presenceOn();CL.syncMsg='✅ 동기화됨';try{render()}catch(e){}}catch(e){CL.syncMsg='⚠️ 동기화 실패: '+(e.code||e.message);console.warn(e);alog('sync err '+(e.code||e.message));toast('로그인됨 · 동기화 실패 ['+(e.code||e.message)+'] '+(e.code=='permission-denied'?'Firestore 보안 규칙 배포 필요':''),null,null,9000)}cloudUI();try{gvS2pLpBackfill()}catch(e){}}
 async function cloudPush(force){if(!fb||!CL.user)return;if(!force&&!CL.dirty)return;CL.dirty=false;const {F}=fb,uid=CL.user.uid,m=metrics();
  const p=JSON.stringify(progressObj());if(p.length>900000){CL.syncMsg='⚠️ 진도 데이터가 너무 커서 클라우드에 저장할 수 없어요';return}
  const nk=cleanNick(nick())||'학습자';
