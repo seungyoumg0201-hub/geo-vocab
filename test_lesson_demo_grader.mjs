@@ -67,7 +67,8 @@ const flagged = gradeSelf({
   confirmedFlagIds: ["rf_1"],
   rubricsData: rubrics
 });
-assert(flagged.level === "보완" && flagged.score <= 60, "confirmed red flag should cap score");
+assert(flagged.score === 100 && flagged.level === "상", "confirmed red flag must not change checklist score");
+assert(flagged.criticalFlags.length === 1 && flagged.criticalFlags[0].id === "rf_1", "confirmed red flag should still be listed");
 
 const cats = categoryScores(allIds, rubrics);
 assert(cats.context_structure.score === 30 && cats.silyeon_board_eval.max === 10, "category scores failed");

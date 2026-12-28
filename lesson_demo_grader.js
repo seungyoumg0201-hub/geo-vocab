@@ -89,15 +89,12 @@ export function gradeSelf({ mock, kind = "lp", userText = "", checkedItemIds = [
   const confirmed = new Set(confirmedFlagIds || []);
   const criticalFlags = flags.filter((f) => confirmed.has(f.id));
   const maxScore = Number(common.total_score || 100);
-  if (criticalFlags.length) {
-    score = Math.min(score, Math.floor(maxScore * 0.6));
-  }
   score = Math.max(0, Math.min(maxScore, score));
 
-  const level = criticalFlags.length ? "보완" : computeLevel(score, maxScore, common.levels);
+  const level = computeLevel(score, maxScore, common.levels);
   const cats = categoryScores(checkedItemIds, rubricsData);
   const coachingTip = criticalFlags.length
-    ? "확인한 보완 신호가 있습니다. 오개념·활동 완결·조건 반영을 먼저 고친 뒤 다시 채점해 보세요."
+    ? "확인한 보완 신호가 있습니다. 점수는 점검 항목 합계이며, 오개념·활동 완결·조건 반영을 먼저 고쳐 보세요."
     : (score >= maxScore * 0.85
       ? "연습 기준으로 핵심 흐름이 잘 잡혀 있습니다. 실제 시간 안에 손으로 쓸 분량인지 한 번 더 확인해 보세요."
       : "수업 맥락과 단계 연결을 먼저 보고, 이어서 발문·판서·자료 및 유의점을 보강해 보세요.");
