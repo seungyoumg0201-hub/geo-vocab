@@ -497,9 +497,11 @@ function ivAnswer(s){
     <div id="s2moreans"></div>
     <div class="s2tmbtns"><button type="button" class="sbtn pri" id="s2score">채점실로</button></div>`, ivMenu);
   const persist=()=>{
-    const obj={};
+    const prev=lsGet(KEY.ivans(s.no),{});
+    const obj=Object.assign({}, prev);
     o.querySelectorAll('textarea[data-k]').forEach(t=>obj[t.dataset.k]=t.value);
     lsSet(KEY.ivans(s.no),obj);
+    ivInvalidateChangedAnswers(s.no, prev, obj);
   };
   o.querySelectorAll('textarea[data-k]').forEach(t=>t.oninput=persist);
   const first=o.querySelector('textarea[data-k]');
@@ -518,9 +520,55 @@ function ivAnswer(s){
   o.querySelector('#s2score').onclick=()=>{persist();ivScore(s)};
 }
 function ivAnsOf(mine, ansKey){return String((mine||{})[ansKey]||'')}
+function ivSubByAnsKey(ansKey){return (IV_SUBS.find(x=>x[1]===ansKey)||[])[0]}
 function ivItemState(store, sub){
   const cur=(store.items||{})[sub]||{};
-  return {checked:cur.checked||[], confirmed:cur.confirmed||[], dismissed:cur.dismissed||[], result:cur.result||null};
+  return {checked:cur.checked||[], confirmed:cur.confirmed||[], dismissed:cur.dismissed||[], result:cur.result||null, gradedAnswer:cur.gradedAnswer};
+}
+function ivClearSummary(store){
+  if(store&&store.summary){store.summary=null}
+  return store;
+}
+function ivInvalidateSub(no, sub){
+  const store=ivGradeStore(no);
+  const st=ivItemState(store, sub);
+  if(!st.result && store.summary==null) return store;
+  store.items=store.items||{};
+  store.items[sub]=Object.assign({}, st, {result:null});
+  ivClearSummary(store);
+  ivSaveGrade(no, store);
+  return store;
+}
+function ivInvalidateChangedAnswers(no, prev, next){
+  IV_SUBS.forEach(([sub, ansKey])=>{
+    if(ivAnsOf(prev, ansKey)!==ivAnsOf(next, ansKey)) ivInvalidateSub(no, sub);
+  });
+}
+function ivReconcileGrades(s){
+  const mine=lsGet(KEY.ivans(s.no),{});
+  const store=ivGradeStore(s.no);
+  let dirty=false;
+  store.items=store.items||{};
+  IV_SUBS.forEach(([sub, ansKey])=>{
+    const st=ivItemState(store, sub);
+    if(!st.result) return;
+    const ans=ivAnsOf(mine, ansKey);
+    if(st.gradedAnswer==null){
+      store.items[sub]=Object.assign({}, st, {gradedAnswer:ans});
+      dirty=true;
+      return;
+    }
+    if(st.gradedAnswer!==ans){
+      store.items[sub]=Object.assign({}, st, {result:null});
+      dirty=true;
+    }
+  });
+  if(dirty){
+    const results=IV_SUBS.map(([sub])=>store.items[sub]&&store.items[sub].result).filter(Boolean);
+    if(results.length!==IV_SUBS.length) ivClearSummary(store);
+    ivSaveGrade(s.no, store);
+  }
+  return ivGradeStore(s.no);
 }
 function ivRubricHTML(s){
   if(!RUBRICS||!RUBRICS.common_rubric) return '<p class="mut">채점 기준을 불러오지 못했습니다. 예시 답안과 자가 점검은 계속할 수 있습니다.</p>';
@@ -561,14 +609,16 @@ function ivScore(s){
   }
   const mine=lsGet(KEY.ivans(s.no),{});
   const memo=lsGet(KEY.memo(s.no),'');
-  const store=ivGradeStore(s.no);
+  const store=ivReconcileGrades(s);
   const aiOn=!!aiGradeEndpoint();
   const cards=IV_SUBS.map(([sub,ansKey,lab])=>{
     const st=ivItemState(store, sub);
     const ans=ivAnsOf(mine, ansKey);
     const rubric=GRADER&&RUBRICS?GRADER.getItemRubric(RUBRICS, s.no, sub):null;
     const checks=(rubric&&rubric.checkItems)||[];
-    const pending=(rubric&&GRADER)?GRADER.detectCriticalFlags(ans, RUBRICS, rubric.criticalFlagIds).filter(f=>!st.confirmed.includes(f.id)&&!st.dismissed.includes(f.id)):[];
+    const detected=(rubric&&GRADER)?GRADER.detectCriticalFlags(ans, RUBRICS, rubric.criticalFlagIds):[];
+    const pending=detected.filter(f=>!st.confirmed.includes(f.id)&&!st.dismissed.includes(f.id));
+    const decided=detected.filter(f=>st.confirmed.includes(f.id)||st.dismissed.includes(f.id));
     return `<section class="s2gsub" data-sub="${sub}">
       <h3>${esc(lab)}${rubric?` · ${esc(rubric.maxScore)}점`:''}</h3>
       <div class="s2ansb"><b>내 답변</b>${ans?`<p>${md(ans)}</p>${noteBtn('내 답변 · '+lab, ans)}`:'<p class="mut">아직 적은 답변이 없습니다.</p>'}</div>
@@ -577,6 +627,12 @@ function ivScore(s){
       ${pending.length?`<div class="s2gflag"><b>자동 점검 확인 요청</b>
         <p class="small">단순 표현 검사라 부정문도 걸릴 수 있습니다. 실제 오류라고 확인하기 전에는 감점하지 않습니다.</p>
         ${pending.map(f=>`<div class="s2gflagi" data-flag="${esc(f.id)}"><p>${esc(f.reason)}</p>
+          <div class="s2tmbtns">
+            <button type="button" class="sbtn" data-fact="yes">실제 오류로 확인</button>
+            <button type="button" class="sbtn" data-fact="no">오류 아님</button>
+          </div></div>`).join('')}</div>`:''}
+      ${decided.length?`<div class="s2gflag"><b>확인한 자동 점검</b>
+        ${decided.map(f=>`<div class="s2gflagi" data-flag="${esc(f.id)}"><p>${esc(f.name)} · ${st.confirmed.includes(f.id)?'실제 오류로 확인함':'오류 아님으로 확인함'}</p>
           <div class="s2tmbtns">
             <button type="button" class="sbtn" data-fact="yes">실제 오류로 확인</button>
             <button type="button" class="sbtn" data-fact="no">오류 아님</button>
@@ -630,33 +686,50 @@ function ivScore(s){
       cur.summary=GRADER.gradeRoundSummary(results, RUBRICS);
       ivSaveGrade(s.no, cur);
       markDone('iv', s.no);
+    }else if(cur.summary){
+      cur.summary=null;
+      ivSaveGrade(s.no, cur);
     }
   };
   const runSelf=(box, sub, ansKey)=>{
     if(!GRADER||!RUBRICS){toast('채점 도구를 아직 불러오지 못했습니다.');return}
     const checked=[...box.querySelectorAll('[data-chk]:checked')].map(x=>x.dataset.chk);
     const st=ivItemState(ivGradeStore(s.no), sub);
+    const userAnswer=ivAnsOf(lsGet(KEY.ivans(s.no),{}), ansKey);
     const result=GRADER.gradeSelf({
-      mock:s, subKey:sub, userAnswer:ivAnsOf(mine, ansKey),
+      mock:s, subKey:sub, userAnswer,
       checkedItemIds:checked, triggeredFlagIds:st.confirmed, dismissedFlagIds:st.dismissed,
       rubricsData:RUBRICS
     });
-    persistItem(sub,{checked, result});
+    persistItem(sub,{checked, result, gradedAnswer:userAnswer});
     refreshSummary();
     ivScore(s);
+  };
+  const regradeIfNeeded=(box, sub, ansKey)=>{
+    const st=ivItemState(ivGradeStore(s.no), sub);
+    if(!st.result) return false;
+    if(st.result.mode==='ai'){
+      persistItem(sub,{result:null});
+      refreshSummary();
+      return false;
+    }
+    runSelf(box, sub, ansKey);
+    return true;
   };
   o.querySelectorAll('.s2gsub').forEach(box=>{
     const sub=box.dataset.sub;
     const ansKey=(IV_SUBS.find(x=>x[0]===sub)||[])[1];
     box.querySelectorAll('[data-chk]').forEach(inp=>inp.onchange=()=>{
+      const hadResult=!!ivItemState(ivGradeStore(s.no), sub).result;
       persistItem(sub,{checked:[...box.querySelectorAll('[data-chk]:checked')].map(x=>x.dataset.chk)});
+      if(hadResult && !regradeIfNeeded(box, sub, ansKey)) ivScore(s);
     });
     box.querySelectorAll('[data-fact]').forEach(btn=>btn.onclick=()=>{
       const id=btn.closest('[data-flag]').dataset.flag;
       const st=ivItemState(ivGradeStore(s.no), sub);
       if(btn.dataset.fact==='yes') persistItem(sub,{confirmed:[...new Set(st.confirmed.concat(id))], dismissed:st.dismissed.filter(x=>x!==id)});
       else persistItem(sub,{dismissed:[...new Set(st.dismissed.concat(id))], confirmed:st.confirmed.filter(x=>x!==id)});
-      ivScore(s);
+      if(!regradeIfNeeded(box, sub, ansKey)) ivScore(s);
     });
     const selfBtn=box.querySelector('[data-self]');
     if(selfBtn) selfBtn.onclick=()=>runSelf(box, sub, ansKey);
