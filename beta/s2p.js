@@ -11,22 +11,46 @@ const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 const toast=(m)=>{if(typeof window.toast==='function'){window.toast(m);return}const el=document.getElementById('toast');if(el){el.textContent=m;el.classList.remove('hide');setTimeout(()=>el.classList.add('hide'),2200)}};
 function buzz(p){try{window.buzz&&buzz(p)}catch(e){}}
 
-let DATA=null, loadP=null;
+let DATA=null, loadP=null, RUBRICS=null, GRADER=null, graderP=null;
 function load(){
   if(DATA) return Promise.resolve(DATA);
   if(loadP) return loadP;
-  loadP=fetch('data_2cha.json'+(VER?'?v='+VER:''),{cache:'no-cache'}).then(r=>{
-    if(!r.ok) throw new Error('load');
-    return r.json();
-  }).then(d=>{DATA=d;return d}).catch(err=>{loadP=null;throw err});
+  const q=VER?'?v='+VER:'';
+  loadP=Promise.all([
+    fetch('data_2cha.json'+q,{cache:'no-cache'}).then(r=>{
+      if(!r.ok) throw new Error('load');
+      return r.json();
+    }),
+    fetch('data_2cha_interview_rubrics.json'+q,{cache:'no-cache'}).then(r=>r.ok?r.json():null).catch(()=>null)
+  ]).then(([d,rub])=>{DATA=d;RUBRICS=rub;return d}).catch(err=>{loadP=null;throw err});
   return loadP;
+}
+function loadGrader(){
+  if(GRADER) return Promise.resolve(GRADER);
+  if(graderP) return graderP;
+  graderP=import('./interview_grader.js'+(VER?'?v='+VER:'')).then(m=>{GRADER=m;return m}).catch(err=>{graderP=null;throw err});
+  return graderP;
 }
 
 const KEY={
   done:'gv_s2p_done', score:'gv_s2p_score', notes:'gv_s2p_notes',
-  memo:n=>'gv_s2p_ivmemo_'+n, ivans:n=>'gv_s2p_ivans_'+n,
+  memo:n=>'gv_s2p_ivmemo_'+n, ivans:n=>'gv_s2p_ivans_'+n, ivgrade:n=>'gv_s2p_ivgrade_'+n,
   demo:n=>'gv_s2p_demo_'+n, lp:n=>'gv_s2p_lp_'+n
 };
+const IV_SUBS=[
+  ['q1_1','q11','구상형 1-1'],
+  ['q1_2','q12','구상형 1-2'],
+  ['q2_1','q21','구상형 2-1'],
+  ['q2_2','q22','구상형 2-2'],
+  ['add1','add1','구상형 추가 질문'],
+  ['jd','jd','즉답형'],
+  ['add2','add2','즉답형 추가 질문']
+];
+function ivGradeStore(no){return lsGet(KEY.ivgrade(no),{items:{},summary:null})}
+function ivSaveGrade(no,store){lsSet(KEY.ivgrade(no),store)}
+function aiGradeEndpoint(){
+  try{return String(window.GV_INTERVIEW_AI_ENDPOINT||'').trim()}catch(e){return ''}
+}
 function kstToday(){return new Date(Date.now()+9*3600*1000).toISOString().slice(0,10)}
 function lpLoggedIn(){return !!(window.CL&&CL.user)}
 function lpOpenLogin(){
@@ -238,6 +262,10 @@ function bindNotes(root){
   });
 }
 function needsFix(kind,no){
+  if(kind==='iv'){
+    const g=ivGradeStore(no);
+    if(g&&g.summary&&(g.summary.level==='보완'||(g.summary.criticalFlagCount||0)>0)) return true;
+  }
   const map=getScore(kind,no);
   return Object.values(map||{}).some(v=>v==='mid'||v==='miss');
 }
@@ -259,6 +287,16 @@ function weakness(){
     });
   };
   if(DATA){
+    DATA.interview_mocks.forEach(set=>{
+      const g=ivGradeStore(set.no);
+      const graded=g&&g.items||{};
+      IV_SUBS.forEach(([sub, ,lab])=>{
+        const r=graded[sub]&&graded[sub].result;
+        if(!r)return;
+        if(r.level==='보완'||(r.criticalFlags||[]).length) items.push({t:lab+' · '+(r.coachingTip||r.level),v:'miss',kind:'iv',no:set.no,label:'면접'});
+        else if(r.level==='중') items.push({t:lab+' · 보완할 기준이 있습니다.',v:'mid',kind:'iv',no:set.no,label:'면접'});
+      });
+    });
     add('iv',DATA.interview_mocks,'면접');
     add('demo',DATA.lesson_demo_mocks,'실연');
     add('lp',DATA.lesson_demo_mocks,'지도안');
@@ -479,28 +517,96 @@ function ivAnswer(s){
   timerMount(o.querySelector('.s2tm'),[{name:'답변',sec:900}]);
   o.querySelector('#s2score').onclick=()=>{persist();ivScore(s)};
 }
+function ivAnsOf(mine, ansKey){return String((mine||{})[ansKey]||'')}
+function ivItemState(store, sub){
+  const cur=(store.items||{})[sub]||{};
+  return {checked:cur.checked||[], confirmed:cur.confirmed||[], dismissed:cur.dismissed||[], result:cur.result||null};
+}
+function ivRubricHTML(s){
+  if(!RUBRICS||!RUBRICS.common_rubric) return '<p class="mut">채점 기준을 불러오지 못했습니다. 예시 답안과 자가 점검은 계속할 수 있습니다.</p>';
+  const c=RUBRICS.common_rubric;
+  const custom=RUBRICS.item_rubrics&&RUBRICS.item_rubrics[String(s.no)];
+  return `<div class="s2rub">
+    <p class="s2disc">${esc(c.disclaimer||'이 기준은 연습용이며 공식 채점 기준이 아닙니다.')}</p>
+    <p class="small"><b>총점 ${esc(c.total_score)}점</b> · ${custom?'이 회차는 공통 기준과 문항별 세부 기준을 함께 씁니다.':'이 회차는 공통 연습 채점 기준을 적용합니다.'}</p>
+    ${custom&&custom.focus?`<p class="small"><b>이 회차 초점</b> ${esc(custom.focus)}</p>`:''}
+    <h3>공통 채점 기준</h3>
+    <ul>${(c.criteria||[]).map(x=>`<li><b>${esc(x.name)}</b> (${esc(x.weight)}) — ${esc(x.desc)}</li>`).join('')}</ul>
+    <h3>수준</h3>
+    <ul>${(c.levels||[]).map(x=>`<li><b>${esc(x.label)}</b> — ${esc(x.desc)}</li>`).join('')}</ul>
+    <h3>소문항 배점</h3>
+    <ul>${Object.values(c.sub_item_weights||{}).map(x=>`<li>${esc(x.label)} · ${esc(x.maxScore)}점</li>`).join('')}</ul>
+  </div>`;
+}
+function ivResultHTML(r){
+  if(!r) return '';
+  return `<div class="s2gres">
+    <b>${esc(r.score)} / ${esc(r.maxScore)}점 · ${esc(r.level)}</b>
+    <p class="small mut">${esc(r.disclaimer||'연습용 채점 결과입니다.')}</p>
+    ${(r.strengths||[]).length?`<p><b>잘한 점</b></p><ul>${r.strengths.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}
+    ${(r.missingPoints||[]).length?`<p><b>보완할 점</b></p><ul>${r.missingPoints.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}
+    ${(r.criticalFlags||[]).length?`<p><b>확인된 중대 오류</b></p><ul>${r.criticalFlags.map(x=>`<li>${esc(x.name||x.id)} — ${esc(x.reason||'')}</li>`).join('')}</ul>`:''}
+    ${r.coachingTip?`<p>${esc(r.coachingTip)}</p>`:''}
+  </div>`;
+}
 function ivScore(s){
   if(!s) return ivMenu();
+  if(!GRADER){
+    loadGrader().then(()=>ivScore(s)).catch(()=>{
+      toast('채점 도구를 불러오지 못했습니다. 예시 답안은 볼 수 있습니다.');
+      GRADER={getItemRubric:()=>({checkItems:[],criticalFlagIds:[],maxScore:0}), detectCriticalFlags:()=>[], gradeSelf:()=>{throw new Error('no grader')}, gradeRoundSummary:()=>null, gradeWithEndpoint:async()=>{throw new Error('no grader')}};
+      ivScore(s);
+    });
+    return;
+  }
   const mine=lsGet(KEY.ivans(s.no),{});
   const memo=lsGet(KEY.memo(s.no),'');
-  const labels={memo:'구상 메모',add1:'추가 1',jd:'즉답',add2:'추가 2'};
-  const mineTxt=[['memo',memo],...Object.entries(mine)].filter(x=>x[1]).map(([k,v])=>{
-    const lab=labels[k]||k.replace(/^q/,'');
-    return `<div class="s2ansb"><b>${esc(lab)}</b><p>${md(v)}</p>${noteBtn('내 답변 · '+lab,v)}</div>`;
-  }).join('')||'<p class="mut">아직 적은 답변이 없습니다.</p>';
+  const store=ivGradeStore(s.no);
+  const aiOn=!!aiGradeEndpoint();
+  const cards=IV_SUBS.map(([sub,ansKey,lab])=>{
+    const st=ivItemState(store, sub);
+    const ans=ivAnsOf(mine, ansKey);
+    const rubric=GRADER&&RUBRICS?GRADER.getItemRubric(RUBRICS, s.no, sub):null;
+    const checks=(rubric&&rubric.checkItems)||[];
+    const pending=(rubric&&GRADER)?GRADER.detectCriticalFlags(ans, RUBRICS, rubric.criticalFlagIds).filter(f=>!st.confirmed.includes(f.id)&&!st.dismissed.includes(f.id)):[];
+    return `<section class="s2gsub" data-sub="${sub}">
+      <h3>${esc(lab)}${rubric?` · ${esc(rubric.maxScore)}점`:''}</h3>
+      <div class="s2ansb"><b>내 답변</b>${ans?`<p>${md(ans)}</p>${noteBtn('내 답변 · '+lab, ans)}`:'<p class="mut">아직 적은 답변이 없습니다.</p>'}</div>
+      <p class="small mut">아래 기준은 연습용입니다. 스스로 충족했다고 보는 항목을 고른 뒤 자가 채점하세요.</p>
+      <div class="s2gchk">${checks.map(c=>`<label><input type="checkbox" data-chk="${esc(c.id)}" ${st.checked.includes(c.id)?'checked':''}> ${esc(c.label)} <span class="small mut">(${esc(c.weight)}점)</span></label>`).join('')||'<p class="mut">이 문항 점검 항목을 불러오는 중입니다.</p>'}</div>
+      ${pending.length?`<div class="s2gflag"><b>자동 점검 확인 요청</b>
+        <p class="small">단순 표현 검사라 부정문도 걸릴 수 있습니다. 실제 오류라고 확인하기 전에는 감점하지 않습니다.</p>
+        ${pending.map(f=>`<div class="s2gflagi" data-flag="${esc(f.id)}"><p>${esc(f.reason)}</p>
+          <div class="s2tmbtns">
+            <button type="button" class="sbtn" data-fact="yes">실제 오류로 확인</button>
+            <button type="button" class="sbtn" data-fact="no">오류 아님</button>
+          </div></div>`).join('')}</div>`:''}
+      <div class="s2tmbtns">
+        <button type="button" class="sbtn pri" data-self>자가 채점</button>
+        <button type="button" class="sbtn" data-ai ${aiOn?'':'disabled'}>${aiOn?'AI 보조 채점':'AI 채점 연결 없음'}</button>
+      </div>
+      <div class="s2gout">${ivResultHTML(st.result)}</div>
+    </section>`;
+  }).join('');
+  const sum=store.summary?`<div class="s2gsum"><b>회차 합산 ${esc(store.summary.totalScore)} / ${esc(store.summary.totalMax)}점 · ${esc(store.summary.level)}</b><p class="small mut">${esc(store.summary.disclaimer||'')}</p></div>`:'';
   const o=open(`<button type="button" class="sbtn s2back">← 면접 목록</button>
     <div class="s2stage">3단계 · 채점실</div>
+    <p class="s2disc">${esc((RUBRICS&&RUBRICS.common_rubric&&RUBRICS.common_rubric.disclaimer)||'이 채점 기준은 연습용이며 공식 채점 기준이 아닙니다.')}</p>
+    <p class="small">${aiOn?'연결된 보안 채점 경로가 있으면 AI 보조 채점을 쓸 수 있습니다. 실패하면 바로 자가 채점하세요.':'AI 보조 채점은 현재 앱에 연결된 보안 경로가 없어 사용할 수 없습니다. 자가 채점은 바로 할 수 있습니다.'}</p>
+    ${memo?`<div class="s2ansb"><b>구상 메모</b><p>${md(memo)}</p></div>`:''}
+    ${sum}
     <div class="s2cmp">
-      <div><h3>내 답변</h3>${mineTxt}</div>
+      <div><h3>내 답변과 채점</h3>${cards}</div>
       <div><h3>예시 답안</h3>${ansHTML(s.ans)}
         <details open><summary>구상 메모 예시</summary><pre class="s2pre">${esc(s.memo||'')}</pre>${noteBtn('구상 메모',s.memo||'')}</details>
+        <details open><summary>연습용 채점 기준</summary>${ivRubricHTML(s)}</details>
       </div>
     </div>
     <div class="s2mtabs">
-      <button type="button" class="sbtn on" data-tab="me">내 답변</button>
-      <button type="button" class="sbtn" data-tab="ex">예시 답안</button>
+      <button type="button" class="sbtn on" data-tab="me">내 답변·채점</button>
+      <button type="button" class="sbtn" data-tab="ex">예시 답안·기준</button>
     </div>
-    ${scoreHTML('iv',s.no,s.points)}
+    <details class="s2oldpts"><summary>이전 채점 포인트 점검 기록</summary>${scoreHTML('iv',s.no,s.points)}</details>
     <div class="s2tmbtns"><button type="button" class="sbtn" id="s2again">같은 회차 다시</button><button type="button" class="sbtn pri" id="s2list">목록</button></div>`, ivMenu);
   scoreBind(o,'iv',s.no,s.points);bindNotes(o);
   const cmp=o.querySelector('.s2cmp');
@@ -509,6 +615,67 @@ function ivScore(s){
     cmp.dataset.show=b.dataset.tab;
   });
   cmp.dataset.show='me';
+  const persistItem=(sub, patch)=>{
+    const cur=ivGradeStore(s.no);
+    cur.items=cur.items||{};
+    cur.items[sub]=Object.assign(ivItemState(cur, sub), patch);
+    ivSaveGrade(s.no, cur);
+    return cur;
+  };
+  const refreshSummary=()=>{
+    if(!GRADER||!RUBRICS)return;
+    const cur=ivGradeStore(s.no);
+    const results=IV_SUBS.map(([sub])=>cur.items&&cur.items[sub]&&cur.items[sub].result).filter(Boolean);
+    if(results.length===IV_SUBS.length){
+      cur.summary=GRADER.gradeRoundSummary(results, RUBRICS);
+      ivSaveGrade(s.no, cur);
+      markDone('iv', s.no);
+    }
+  };
+  const runSelf=(box, sub, ansKey)=>{
+    if(!GRADER||!RUBRICS){toast('채점 도구를 아직 불러오지 못했습니다.');return}
+    const checked=[...box.querySelectorAll('[data-chk]:checked')].map(x=>x.dataset.chk);
+    const st=ivItemState(ivGradeStore(s.no), sub);
+    const result=GRADER.gradeSelf({
+      mock:s, subKey:sub, userAnswer:ivAnsOf(mine, ansKey),
+      checkedItemIds:checked, triggeredFlagIds:st.confirmed, dismissedFlagIds:st.dismissed,
+      rubricsData:RUBRICS
+    });
+    persistItem(sub,{checked, result});
+    refreshSummary();
+    ivScore(s);
+  };
+  o.querySelectorAll('.s2gsub').forEach(box=>{
+    const sub=box.dataset.sub;
+    const ansKey=(IV_SUBS.find(x=>x[0]===sub)||[])[1];
+    box.querySelectorAll('[data-chk]').forEach(inp=>inp.onchange=()=>{
+      persistItem(sub,{checked:[...box.querySelectorAll('[data-chk]:checked')].map(x=>x.dataset.chk)});
+    });
+    box.querySelectorAll('[data-fact]').forEach(btn=>btn.onclick=()=>{
+      const id=btn.closest('[data-flag]').dataset.flag;
+      const st=ivItemState(ivGradeStore(s.no), sub);
+      if(btn.dataset.fact==='yes') persistItem(sub,{confirmed:[...new Set(st.confirmed.concat(id))], dismissed:st.dismissed.filter(x=>x!==id)});
+      else persistItem(sub,{dismissed:[...new Set(st.dismissed.concat(id))], confirmed:st.confirmed.filter(x=>x!==id)});
+      ivScore(s);
+    });
+    const selfBtn=box.querySelector('[data-self]');
+    if(selfBtn) selfBtn.onclick=()=>runSelf(box, sub, ansKey);
+    const aiBtn=box.querySelector('[data-ai]');
+    if(aiBtn) aiBtn.onclick=async()=>{
+      const endpoint=aiGradeEndpoint();
+      if(!endpoint||!GRADER||!RUBRICS){toast('AI 채점을 쓸 수 없어 자가 채점으로 진행합니다.');runSelf(box, sub, ansKey);return}
+      aiBtn.disabled=true;aiBtn.textContent='AI 채점 중…';
+      try{
+        const result=await GRADER.gradeWithEndpoint({endpoint, mock:s, subKey:sub, userAnswer:ivAnsOf(mine, ansKey), rubricsData:RUBRICS});
+        persistItem(sub,{result});
+        refreshSummary();
+        ivScore(s);
+      }catch(e){
+        toast('AI 채점에 실패해 자가 채점으로 전환합니다.');
+        runSelf(box, sub, ansKey);
+      }
+    };
+  });
   o.querySelector('#s2again').onclick=()=>ivPlan(s);
   o.querySelector('#s2list').onclick=()=>ivMenu();
 }
