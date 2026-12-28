@@ -350,18 +350,19 @@ function renderHome(){
       <div><b>오늘의 2차 연습</b><div class="small">면접 ${pick.iv}회 · ${pick.kind==='demo'?'수업실연':'지도안'} ${pick.no}회</div></div>
       <div class="s2tmbtns">
         <button type="button" class="sbtn pri" id="s2goiv">면접 시작</button>
+        <button type="button" class="sbtn" id="s2goiv21">21회부터</button>
         <button type="button" class="sbtn" id="s2goles">${pick.kind==='demo'?'실연 시작':'지도안 시작'}</button>
       </div>
     </div>
     <div class="s2dash">
-      <div class="s2kpi"><b>${d.iv.length}</b><span>면접 완료 / 20</span></div>
+      <div class="s2kpi"><b>${d.iv.length}</b><span>면접 완료 / ${DATA.interview_mocks.length}</span></div>
       <div class="s2kpi"><b>${d.demo.length}</b><span>실연 완료 / 40</span></div>
       <div class="s2kpi"><b>${d.lp.length}</b><span>지도안 완료 / 40</span></div>
       <div class="s2kpi"><b>${N.length}</b><span>만능 노트</span></div>
     </div>
     <div class="s2weak"><b>약점 요약</b>${weak.length?`<div class="s2weaklist">${weak.map((w,i)=>`<button type="button" class="s2weakitem" data-w="${i}"><b>${esc(w.label)} ${w.no}회</b> · ${w.v==='miss'?'누락':'보완'}<span>${esc(w.t)}</span></button>`).join('')}</div>`:'<p class="small mut">아직 누락·보완으로 표시한 항목이 없습니다. 채점실에서 점검하면 여기에 모입니다.</p>'}</div>
     <div class="plgrid s2grid">
-      <button type="button" class="sbtn" data-m="iv"><b>심층면접 실전 연습</b><br><span class="small">20회 · 구상 15분 / 답변 15분</span></button>
+      <button type="button" class="sbtn" data-m="iv"><b>심층면접 실전 연습</b><br><span class="small">40회 · 구상 15분 / 답변 15분</span></button>
       <button type="button" class="sbtn" data-m="fc"><b>면접 필수 암기카드</b><br><span class="small">97장 · 구조 목차 · 빠른 인출</span></button>
       <button type="button" class="sbtn" data-m="demo"><b>수업실연 실전 연습</b><br><span class="small">40회 · 구상 20분 / 실연 20분</span></button>
       <button type="button" class="sbtn" data-m="lp"><b>지도안 작성 실전 연습</b><br><span class="small">40회 · 단계별 작성</span></button>
@@ -370,6 +371,7 @@ function renderHome(){
     </div>
   </div>`);
   o.querySelector('#s2goiv').onclick=()=>ivRun(pick.iv);
+  o.querySelector('#s2goiv21').onclick=()=>ivRun(21);
   o.querySelector('#s2goles').onclick=()=>pick.kind==='demo'?demoRun(pick.no):lpRun(pick.no);
   o.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>({iv:ivMenu,fc:fcOpen,demo:demoMenu,lp:lpMenu,guide:guideView,notes:notesView}[b.dataset.m]()));
   o.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>{
@@ -381,17 +383,36 @@ function renderHome(){
 }
 
 /* ---- interview ---- */
+function ivRow(s,d){
+  return `<button type="button" class="sbtn s2row" data-n="${s.no}">
+      <b>${s.no}회</b> <span class="small">${esc((s.areas||[]).join(' · '))}</span>
+      ${roundBadge('iv',s.no,d.iv)}
+    </button>`;
+}
 function ivMenu(onlyFix){
   const d=done();
   const list=DATA.interview_mocks.filter(s=>!onlyFix||needsFix('iv',s.no));
+  const groups=[
+    {id:'s2ivg1', title:'1~20회', rows:list.filter(s=>s.no<=20)},
+    {id:'s2ivg21', title:'21~36회', rows:list.filter(s=>s.no>=21&&s.no<=36)},
+    {id:'s2ivg37', title:'37~40회', rows:list.filter(s=>s.no>=37)}
+  ];
+  const body=groups.map(g=>g.rows.length?`<h3 class="s2sec" id="${g.id}">${g.title}</h3><div class="s2list">${g.rows.map(s=>ivRow(s,d)).join('')}</div>`:'').join('')
+    ||'<p class="mut">보완이 필요한 회차가 없습니다.</p>';
   const o=open(`<button type="button" class="sbtn s2back">← 2차 메뉴</button>
     <h2>심층면접 실전 연습</h2>
     <p class="small mut">구상실에서 구상형 1·2를 한 화면에 보고 15분 동안 메모한 뒤, 평가실에서 15분 동안 답합니다.</p>
-    <div class="s2tmbtns"><button type="button" class="sbtn ${onlyFix?'pri':''}" id="s2fixonly">보완 필요 회차만 보기</button></div>
-    <div class="s2list">${list.map(s=>`<button type="button" class="sbtn s2row" data-n="${s.no}">
-      <b>${s.no}회</b> <span class="small">${esc((s.areas||[]).join(' · '))}</span>
-      ${roundBadge('iv',s.no,d.iv)}
-    </button>`).join('')||'<p class="mut">보완이 필요한 회차가 없습니다.</p>'}</div>`, home);
+    <div class="s2tmbtns">
+      <button type="button" class="sbtn pri" id="s2start21">21회부터 시작</button>
+      <button type="button" class="sbtn" id="s2jump21">21회로 이동</button>
+      <button type="button" class="sbtn ${onlyFix?'pri':''}" id="s2fixonly">보완 필요 회차만 보기</button>
+    </div>
+    ${body}`, home);
+  o.querySelector('#s2start21').onclick=()=>ivRun(21);
+  o.querySelector('#s2jump21').onclick=()=>{
+    const el=o.querySelector('#s2ivg21')||o.querySelector('[data-n="21"]');
+    if(el) el.scrollIntoView({behavior:'smooth',block:'start'});
+  };
   o.querySelector('#s2fixonly').onclick=()=>ivMenu(!onlyFix);
   o.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>ivRun(+b.dataset.n));
 }
