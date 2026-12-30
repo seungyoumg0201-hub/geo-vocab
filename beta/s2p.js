@@ -424,7 +424,7 @@ function renderHome(){
     </div>
     <div class="s2weak"><b>약점 요약</b>${weak.length?`<div class="s2weaklist">${weak.map((w,i)=>`<button type="button" class="s2weakitem" data-w="${i}"><b>${esc(w.label)} ${w.no}회</b> · ${w.v==='miss'?'누락':'보완'}<span>${esc(w.t)}</span></button>`).join('')}</div>`:'<p class="small mut">아직 누락·보완으로 표시한 항목이 없습니다. 채점실에서 점검하면 여기에 모입니다.</p>'}</div>
     <div class="plgrid s2grid">
-      <button type="button" class="sbtn" data-m="iv"><b>심층면접 실전 연습</b><br><span class="small">40회 · 구상 15분 / 답변 15분</span></button>
+      <button type="button" class="sbtn" data-m="iv"><b>심층면접 실전 연습</b><br><span class="small">44회 · 구상 15분 / 답변 15분</span></button>
       <button type="button" class="sbtn" data-m="fc"><b>면접 필수 암기카드</b><br><span class="small">97장 · 구조 목차 · 빠른 인출</span></button>
       <button type="button" class="sbtn" data-m="demo"><b>수업실연 실전 연습</b><br><span class="small">40회 · 구상 20분 / 실연 20분</span></button>
       <button type="button" class="sbtn" data-m="lp"><b>지도안 작성 실전 연습</b><br><span class="small">40회 · 단계별 작성</span></button>
@@ -457,7 +457,8 @@ function ivMenu(onlyFix){
   const groups=[
     {id:'s2ivg1', title:'1~20회', rows:list.filter(s=>s.no<=20)},
     {id:'s2ivg21', title:'21~36회', rows:list.filter(s=>s.no>=21&&s.no<=36)},
-    {id:'s2ivg37', title:'37~40회', rows:list.filter(s=>s.no>=37)}
+    {id:'s2ivg37', title:'37~40회', rows:list.filter(s=>s.no>=37&&s.no<=40)},
+    {id:'s2ivg41', title:'41~44회', rows:list.filter(s=>s.no>=41)}
   ];
   const body=groups.map(g=>g.rows.length?`<h3 class="s2sec" id="${g.id}">${g.title}</h3><div class="s2list">${g.rows.map(s=>ivRow(s,d)).join('')}</div>`:'').join('')
     ||'<p class="mut">보완이 필요한 회차가 없습니다.</p>';

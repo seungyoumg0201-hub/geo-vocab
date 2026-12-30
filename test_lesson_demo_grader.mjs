@@ -16,7 +16,8 @@ const assert = (cond, msg) => { if (!cond) throw new Error("ASSERT FAILED: " + m
 assert(mocks.length === 40, "expected 40 lesson demo mocks");
 assert(answersOk, "every mock should have merged model-answer fields");
 assert(mocks.map((m) => m.no).join(",") === Array.from({ length: 40 }, (_, i) => i + 1).join(","), "mock order changed");
-assert(data.interview_mocks.length === 40, "interview mocks must stay");
+assert(data.interview_mocks.length === 44, "interview mocks must stay loadable");
+assert(data.lesson_demo_mocks.length === 40, "lesson demo mocks must stay 40");
 assert(rubrics.common_rubric.practice_only === true, "rubric must be practice-only");
 assert(String(rubrics.common_rubric.disclaimer).includes("공식"), "disclaimer should say not official");
 assert(getCheckItems(rubrics).reduce((n, x) => n + x.weight, 0) === 100, "check weights must total 100");
