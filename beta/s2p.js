@@ -425,7 +425,7 @@ function renderHome(){
     <div class="s2weak"><b>약점 요약</b>${weak.length?`<div class="s2weaklist">${weak.map((w,i)=>`<button type="button" class="s2weakitem" data-w="${i}"><b>${esc(w.label)} ${w.no}회</b> · ${w.v==='miss'?'누락':'보완'}<span>${esc(w.t)}</span></button>`).join('')}</div>`:'<p class="small mut">아직 누락·보완으로 표시한 항목이 없습니다. 채점실에서 점검하면 여기에 모입니다.</p>'}</div>
     <div class="plgrid s2grid">
       <button type="button" class="sbtn" data-m="iv"><b>심층면접 실전 연습</b><br><span class="small">44회 · 구상 15분 / 답변 15분</span></button>
-      <button type="button" class="sbtn" data-m="fc"><b>면접 필수 암기카드</b><br><span class="small">97장 · 구조 목차 · 빠른 인출</span></button>
+      <button type="button" class="sbtn" data-m="fc"><b>면접 필수 암기카드</b><br><span class="small">118장 · 구조 목차 · 빠른 인출</span></button>
       <button type="button" class="sbtn" data-m="demo"><b>수업실연 실전 연습</b><br><span class="small">40회 · 구상 20분 / 실연 20분</span></button>
       <button type="button" class="sbtn" data-m="lp"><b>지도안 작성 실전 연습</b><br><span class="small">40회 · 단계별 작성</span></button>
       <button type="button" class="sbtn" data-m="guide"><b>2차 핵심 가이드</b><br><span class="small">시책 · 모형 · 판서 · 약도 · 성취기준</span></button>
@@ -1991,13 +1991,72 @@ function loadCards(){
   return cardP;
 }
 const FC={view:'tree', cat:'전체', group:'전체', filt:'전체', q:'', i:0, flip:false, hint:false, peek:{}, openCat:{}, openGrp:{}};
+const FC_SESS='gv_s2p_fc_sess';
+const FC_OLD97=['iv-card-001','iv-card-002','iv-card-003','iv-card-004','iv-card-005','iv-card-006','iv-card-013','iv-card-088','iv-card-010','iv-card-011','iv-card-012','iv-card-014','iv-card-015','iv-card-016','iv-card-017','iv-card-018','iv-card-007','iv-card-089','iv-card-090','iv-card-008','iv-card-009','iv-card-029','iv-card-030','iv-card-019','iv-card-020','iv-card-091','iv-card-021','iv-card-022','iv-card-023','iv-card-024','iv-card-026','iv-card-027','iv-card-028','iv-card-031','iv-card-040','iv-card-041','iv-card-042','iv-card-043','iv-card-039','iv-card-034','iv-card-035','iv-card-036','iv-card-037','iv-card-038','iv-card-044','iv-card-045','iv-card-046','iv-card-047','iv-card-050','iv-card-032','iv-card-033','iv-card-048','iv-card-092','iv-card-049','iv-card-059','iv-card-058','iv-card-025','iv-card-061','iv-card-093','iv-card-094','iv-card-060','iv-card-062','iv-card-051','iv-card-053','iv-card-054','iv-card-055','iv-card-095','iv-card-056','iv-card-057','iv-card-052','iv-card-096','iv-card-063','iv-card-064','iv-card-069','iv-card-097','iv-card-070','iv-card-071','iv-card-065','iv-card-066','iv-card-067','iv-card-068','iv-card-072','iv-card-073','iv-card-086','iv-card-074','iv-card-075','iv-card-076','iv-card-077','iv-card-078','iv-card-079','iv-card-080','iv-card-081','iv-card-082','iv-card-083','iv-card-084','iv-card-085','iv-card-087'];
 function fcState(){return lsGet('gv_s2p_fc',{})}
 function fcSave(id,v){const s=fcState(); if(v) s[id]=v; else delete s[id]; lsSet('gv_s2p_fc',s)}
 function fcStatus(id){const v=fcState()[id]||''; return v==='focus'?'miss':v}
 function fcMastered(id){return fcStatus(id)==='done'}
 function fcPriClass(p){return p==='필수'?'ok':p==='핵심'?'warn':'mut'}
+function fcSessSave(){
+  const L=fcPool();
+  const c=L[FC.i]||null;
+  lsSet(FC_SESS,{view:FC.view,cat:FC.cat,group:FC.group,filt:FC.filt,q:FC.q,i:FC.i,id:c?c.id:null,n:(CARDS||[]).length,flip:!!FC.flip,hint:!!FC.hint});
+}
+function fcSessMatch(c,s){
+  if(s.group && s.group!=='전체' && c.group!==s.group) return false;
+  if(s.cat && s.cat!=='전체' && c.category!==s.cat) return false;
+  if(s.filt==='필수만' && c.priority!=='필수') return false;
+  if(s.filt==='미암기만' && fcMastered(c.id)) return false;
+  if(s.q){
+    const blob=[c.term,c.front_question,c.front_hint,c.back_one_liner,(c.back_bullets||[]).join(' '),(c.back_keywords||[]).join(' '),c.category,c.group].join(' ').toLowerCase();
+    if(!blob.includes(String(s.q).toLowerCase())) return false;
+  }
+  return true;
+}
+function fcPlaceId(id){
+  if(!id) return false;
+  let L=fcPool();
+  let idx=L.findIndex(x=>x.id===id);
+  if(idx<0){
+    const card=(CARDS||[]).find(c=>c.id===id);
+    if(!card) return false;
+    if(FC.cat!=='전체' && card.category) FC.cat=card.category;
+    if(FC.group!=='전체' && card.group) FC.group=card.group;
+    FC.filt='전체'; FC.q='';
+    L=fcPool();
+    idx=L.findIndex(x=>x.id===id);
+  }
+  if(idx<0) return false;
+  FC.i=idx;
+  return true;
+}
+function fcSessRestore(){
+  const raw=lsGet(FC_SESS,null);
+  const s=(raw&&typeof raw==='object')?raw:(Number.isInteger(raw)?{i:raw,n:97}:null);
+  if(!s) return;
+  if(s.view==='tree'||s.view==='cards') FC.view=s.view;
+  if(typeof s.cat==='string' && s.cat) FC.cat=s.cat;
+  if(typeof s.group==='string' && s.group) FC.group=s.group;
+  if(typeof s.filt==='string' && s.filt) FC.filt=s.filt;
+  if(typeof s.q==='string') FC.q=s.q;
+  FC.flip=!!s.flip; FC.hint=!!s.hint;
+  if(s.id && fcPlaceId(s.id)) return;
+  const i=Number.isInteger(s.i)?s.i:parseInt(s.i,10);
+  if(!Number.isInteger(i) || i<0){FC.i=0;return}
+  const legacy=!s.id && (s.n==null || s.n===97 || s.n==='97');
+  if(legacy){
+    const byId={};
+    (CARDS||[]).forEach(c=>{byId[c.id]=c});
+    const oldPool=FC_OLD97.map(id=>byId[id]).filter(c=>c && fcSessMatch(c,s));
+    const oldCard=oldPool[i] || ((s.cat==null||s.cat==='전체') && (s.group==null||s.group==='전체') && (s.filt==null||s.filt==='전체') && !s.q ? byId[FC_OLD97[i]] : null);
+    if(oldCard && fcPlaceId(oldCard.id)) return;
+  }
+  const L=fcPool();
+  FC.i=L.length?Math.max(0,Math.min(i,L.length-1)):0;
+}
 function fcOpen(){
-  loadCards().then(()=>fcView()).catch(()=>open('<button type="button" class="sbtn s2back">← 2차 메뉴</button><h2>면접 필수 암기카드</h2><p>카드를 불러오지 못했습니다.</p>', home));
+  loadCards().then(()=>{fcSessRestore();fcView()}).catch(()=>open('<button type="button" class="sbtn s2back">← 2차 메뉴</button><h2>면접 필수 암기카드</h2><p>카드를 불러오지 못했습니다.</p>', home));
 }
 function fcCats(){
   const seen=[];
@@ -2050,7 +2109,7 @@ function fcStudyGroup(cat, group){
 }
 function fcView(){
   fcEnsureOpen();
-  const total=(CARDS||[]).length||97;
+  const total=(CARDS||[]).length||118;
   const doneN=(CARDS||[]).filter(c=>fcMastered(c.id)).length;
   const cats=['전체',...fcCats()];
   const groups=fcGroups(FC.cat);
@@ -2080,6 +2139,7 @@ function fcView(){
   o.querySelectorAll('[data-grp]').forEach(b=>b.onclick=()=>{FC.group=b.dataset.grp;FC.i=0;FC.flip=false;FC.hint=false;fcView()});
   o.querySelector('#s2fcq').oninput=e=>{FC.q=e.target.value.trim().toLowerCase();FC.i=0;FC.flip=false;FC.hint=false;fcPaint(o)};
   fcPaint(o);
+  fcSessSave();
   document.onkeydown=e=>{
     if(e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return;
     if(FC.view!=='cards') return;
@@ -2102,6 +2162,7 @@ function fcPaint(o){
   if(!box) return;
   if(FC.view==='tree') fcPaintTree(o, box);
   else fcPaintCards(o, box);
+  fcSessSave();
 }
 function fcPaintTree(o, box){
   const L=fcTreePool();
