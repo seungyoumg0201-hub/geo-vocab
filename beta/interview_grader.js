@@ -25,7 +25,7 @@ const SEOUL_POLICY_SIGNALS = [
 
 /**
  * 문항 객체에서 소문항(subKey)의 제시문·발문·예시답안을 추출합니다.
- * 기존 1~20회와 신규 21~40회 모두 호환됩니다.
+ * 기존 1~20회, 21~40회, 신규 41~44회 모두 호환됩니다.
  */
 export function extractSubQuestion(mock, subKey) {
   if (!mock || !SUB_ITEM_KEYS.includes(subKey)) {
@@ -67,7 +67,7 @@ export function extractSubQuestion(mock, subKey) {
 }
 
 /**
- * 21~40회는 문항별 세부 기준을, 1~20회는 공통 채점 기준을 자동 반환합니다.
+ * 21~40회는 문항별 세부 기준을, 1~20회와 41~44회는 공통 채점 기준을 자동 반환합니다.
  */
 export function getItemRubric(rubricsData, mockNo, subKey) {
   const common = rubricsData.common_rubric;
